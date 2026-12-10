@@ -9,6 +9,7 @@ generator client {
 
 enum Role {
   ADMIN
+  STAFF
   CUSTOMER
 }
 
@@ -32,6 +33,7 @@ enum PaymentProvider {
   VNPAY
   MOMO
   COD
+  BANK_TRANSFER
 }
 
 enum ShippingCarrier {
@@ -46,12 +48,16 @@ model User {
   fullName  String
   phone     String?
   role      Role            @default(CUSTOMER)
-  refreshToken String?
   createdAt DateTime        @default(now())
   updatedAt DateTime        @updatedAt
   orders    Order[]
   addresses Address[]
   reviews   ProductReview[]
+
+  isActive         Boolean           @default(true)
+  tokenVersion     Int               @default(0)
+  favorites        Favorite[]
+  warrantyRequests WarrantyRequest[]
 
   @@map("users")
 }
@@ -80,7 +86,7 @@ model Brand {
   name      String    @unique
   slug      String    @unique
   logoUrl   String?
-  origin    String?   // Xuất xứ: Nhật Bản, Hà Lan, Việt Nam...
+  origin    String? // Xuất xứ: Nhật Bản, Hà Lan, Việt Nam...
   products  Product[]
   createdAt DateTime  @default(now())
 
@@ -123,7 +129,7 @@ model Product {
   brand            Brand?           @relation(fields: [brandId], references: [id], onDelete: SetNull)
   warrantyMonths   Int              @default(12) // Thời gian bảo hành tiêu chuẩn (tháng)
   media360Urls     String[]         @default([]) // Danh sách frame ảnh quay 360 độ
-  videoUrl         String?          // Video trải nghiệm thực tế
+  videoUrl         String? // Video trải nghiệm thực tế
   crossSellIds     String[]         @default([]) // ID các sản phẩm/phụ kiện gợi ý mua kèm
   variants         ProductVariant[]
   orderItems       OrderItem[]
@@ -131,6 +137,12 @@ model Product {
   warrantyRecords  WarrantyRecord[]
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
+
+  lowStockThreshold Int             @default(5)
+  powerWatts        Int?
+  favorites         Favorite[]
+  flashSales        FlashSale[]
+  stockMovements    StockMovement[]
 
   @@index([slug])
   @@index([categoryId])
@@ -142,7 +154,7 @@ model ProductVariant {
   id        String   @id @default(uuid())
   productId String
   product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  name      String   // Màu sắc, Dung tích (5L/8L), Công suất (1.0HP/1.5HP)
+  name      String // Màu sắc, Dung tích (5L/8L), Công suất (1.0HP/1.5HP)
   sku       String   @unique
   price     Float
   stock     Int      @default(0)
@@ -166,13 +178,16 @@ model ProductReview {
   isVerified Boolean  @default(true) // Xác nhận đã mua hàng
   createdAt  DateTime @default(now())
 
+  staffReply   String?
+  staffReplyAt DateTime?
+
   @@index([productId])
   @@map("product_reviews")
 }
 
 model ServiceAddon {
   id          String   @id @default(uuid())
-  name        String   // Dịch vụ lắp đặt tận nơi, Gói bảo hành mở rộng 24 tháng
+  name        String // Dịch vụ lắp đặt tận nơi, Gói bảo hành mở rộng 24 tháng
   code        String   @unique
   price       Float
   description String?
@@ -183,34 +198,33 @@ model ServiceAddon {
 }
 
 model Voucher {
-  id            String    @id @default(uuid())
-  code          String    @unique
+  id            String   @id @default(uuid())
+  code          String   @unique
   title         String
-  discountType  String    // 'PERCENT' | 'FIXED'
+  discountType  String // 'PERCENT' | 'FIXED'
   discountValue Float
-  minOrderValue Float     @default(0)
+  minOrderValue Float    @default(0)
   maxDiscount   Float?
-  usageLimit    Int       @default(100)
-  usedCount     Int       @default(0)
-  validFrom     DateTime  @default(now())
+  usageLimit    Int      @default(100)
+  usedCount     Int      @default(0)
+  validFrom     DateTime @default(now())
   validTo       DateTime
-  isActive      Boolean   @default(true)
+  isActive      Boolean  @default(true)
 
   @@map("vouchers")
 }
 
 model WarrantyRecord {
-  id            String    @id @default(uuid())
-  serialNumber  String    @unique // Mã Serial / IMEI dán trên máy
+  id            String   @id @default(uuid())
+  serialNumber  String   @unique // Mã Serial / IMEI dán trên máy
   productId     String
-  product       Product   @relation(fields: [productId], references: [id])
+  product       Product  @relation(fields: [productId], references: [id])
   orderId       String?
   customerPhone String
   customerName  String
-  startDate     DateTime  @default(now())
+  startDate     DateTime @default(now())
   endDate       DateTime
-  status        String    @default("ACTIVE") // ACTIVE | EXPIRED | REPAIRING
-  claimNote     String?   // Ghi chú tiếp nhận yêu cầu bảo hành / đổi trả
+  status        String   @default("ACTIVE") // ACTIVE | EXPIRED | REPAIRING
 
   @@index([customerPhone])
   @@index([serialNumber])
@@ -237,13 +251,18 @@ model Order {
   paymentStatus        PaymentStatus        @default(PENDING)
   shippingCarrier      ShippingCarrier?
   shippingTrackingCode String?
-  assignedStaff        String?              // Nhân viên giao hàng / kỹ thuật viên lắp đặt được phân công
   notes                String?
   items                OrderItem[]
   payments             PaymentTransaction[]
   shippingOrders       ShippingOrder[]
   createdAt            DateTime             @default(now())
   updatedAt            DateTime             @updatedAt
+
+  idempotencyKey     String?            @unique
+  inventoryAllocated Boolean            @default(false)
+  completedAt        DateTime?
+  statusEvents       OrderStatusEvent[]
+  returnRequest      OrderReturn?
 
   @@index([orderCode])
   @@map("orders")
@@ -261,6 +280,10 @@ model OrderItem {
   quantity    Int
   specs       Json?    @default("{}")
   createdAt   DateTime @default(now())
+
+  variantId       String?
+  flashSaleId     String?
+  warrantyRequest WarrantyRequest?
 
   @@map("order_items")
 }
@@ -298,15 +321,106 @@ model ShippingOrder {
   @@map("shipping_orders")
 }
 
-model Banner {
-  id        String   @id @default(uuid())
-  title     String
-  imageUrl  String
-  linkUrl   String?
-  position  Int      @default(0)
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-
-  @@map("banners")
+enum StockMovementKind {
+  SALE
+  RESTOCK
+  RECEIPT
+  COUNT
 }
 
+enum ReturnStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+}
+
+enum WarrantyRequestStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+model OrderStatusEvent {
+  id        String      @id @default(uuid())
+  orderId   String
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actorId   String?
+  status    OrderStatus
+  note      String?
+  createdAt DateTime    @default(now())
+
+  @@index([orderId, createdAt])
+  @@map("order_status_events")
+}
+
+model OrderReturn {
+  id           String       @id @default(uuid())
+  orderId      String       @unique
+  order        Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  reason       String
+  status       ReturnStatus @default(REQUESTED)
+  decisionNote String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@map("order_returns")
+}
+
+model StockMovement {
+  id        String            @id @default(uuid())
+  productId String
+  product   Product           @relation(fields: [productId], references: [id])
+  variantId String?
+  quantity  Int
+  kind      StockMovementKind
+  reason    String?
+  actorId   String?
+  orderId   String?
+  createdAt DateTime          @default(now())
+
+  @@index([productId, createdAt])
+  @@map("stock_movements")
+}
+
+model FlashSale {
+  id            String   @id @default(uuid())
+  productId     String
+  product       Product  @relation(fields: [productId], references: [id])
+  salePrice     Float
+  startsAt      DateTime
+  endsAt        DateTime
+  quantityLimit Int?
+  soldCount     Int      @default(0)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  @@index([productId, startsAt, endsAt])
+  @@map("flash_sales")
+}
+
+model Favorite {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([userId, productId])
+  @@map("favorites")
+}
+
+model WarrantyRequest {
+  id          String                @id @default(uuid())
+  userId      String
+  user        User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderItemId String                @unique
+  orderItem   OrderItem             @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  message     String
+  status      WarrantyRequestStatus @default(OPEN)
+  response    String?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  @@index([userId, createdAt])
+  @@map("warranty_requests")
+}

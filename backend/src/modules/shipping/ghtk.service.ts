@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 
@@ -57,6 +57,10 @@ export class GhtkService {
   }
 
   async createShippingOrder(orderData: any): Promise<{ trackingCode: string; expectedDelivery: Date; fee: number }> {
+    const token = this.configService.get<string>('GHTK_API_TOKEN');
+    if (!token || token === 'DEMO_GHTK_TOKEN' || token.startsWith('your_')) {
+      throw new ServiceUnavailableException('Chưa cấu hình tài khoản vận chuyển GHTK');
+    }
     try {
       const client = this.getClient();
       const payload = {
@@ -90,18 +94,9 @@ export class GhtkService {
           fee: response.data.order.fee,
         };
       }
-    } catch (err: any) {
-      this.logger.warn(`GHTK create order sandbox simulator used: ${err.message}`);
+    } catch {
+      this.logger.warn('GHTK không phản hồi khi tạo vận đơn');
     }
-
-    const mockCode = `GHTK${Date.now().toString().slice(-8)}`;
-    const nextThreeDays = new Date();
-    nextThreeDays.setDate(nextThreeDays.getDate() + 3);
-
-    return {
-      trackingCode: mockCode,
-      expectedDelivery: nextThreeDays,
-      fee: 30000,
-    };
+    throw new ServiceUnavailableException('Chưa tạo được vận đơn GHTK. Kiểm tra kết quả tại đơn vị vận chuyển trước khi thử lại.');
   }
 }

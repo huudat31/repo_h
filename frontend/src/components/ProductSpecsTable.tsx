@@ -19,7 +19,10 @@ const SPEC_LABELS: Record<string, { label: string; icon?: React.ReactNode }> = {
   pin: { label: 'Thời lượng Pin', icon: <BatteryCharging className="w-4 h-4 text-emerald-500" /> },
   ket_noi: { label: 'Kết nối mạng & Chuẩn giao tiếp', icon: <Wifi className="w-4 h-4 text-amber-500" /> },
   cong_ket_noi: { label: 'Các cổng giao tiếp', icon: <Layers className="w-4 h-4 text-amber-500" /> },
-  chat_lieu: { label: 'Chất liệu khung vỏ', icon: <Layers className="w-4 h-4 text-slate-500" /> },
+  chat_lieu: { label: 'Chất liệu', icon: <Layers className="w-4 h-4 text-slate-500" /> },
+  dung_tich: { label: 'Dung tích', icon: <Layers className="w-4 h-4 text-slate-500" /> },
+  cong_suat: { label: 'Công suất', icon: <BatteryCharging className="w-4 h-4 text-slate-500" /> },
+  cong_suat_w: { label: 'Công suất (W)', icon: <BatteryCharging className="w-4 h-4 text-slate-500" /> },
   trong_luong: { label: 'Trọng lượng máy', icon: <Layers className="w-4 h-4 text-slate-500" /> },
 };
 
@@ -37,10 +40,10 @@ export default function ProductSpecsTable({ specs }: ProductSpecsTableProps) {
   return (
     <div className="overflow-hidden border border-gray-200 rounded-xl bg-white shadow-sm">
       <div className="bg-gray-50/80 px-6 py-4 border-b border-gray-200">
-        <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
+        <h2 className="font-bold text-gray-800 text-base flex items-center gap-2">
           <Layers className="w-5 h-5 text-blue-600" />
-          <span>Bảng Thông Số Kỹ Thuật Chi Tiết (Dynamic Technical Specs)</span>
-        </h3>
+          <span>Thông số kỹ thuật</span>
+        </h2>
       </div>
       <table className="w-full text-sm text-left">
         <tbody>

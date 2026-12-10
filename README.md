@@ -1,41 +1,44 @@
-# E-Commerce Platform Architecture (Storefront & Backend)
+# TechStore Gia dụng
 
-Hệ thống Thương Mại Điện Tử & Bán Lẻ Điện Máy / Công Nghệ Toàn Diện:
-- **Frontend**: Next.js 15 (App Router, Tailwind CSS, TypeScript, Tối ưu SEO vượt trội)
-- **Backend**: NestJS 10 (Clean Architecture, Modular, TypeScript, Swagger OpenAPI)
-- **Database**: PostgreSQL 16 với Prisma ORM (hỗ trợ lưu trữ thuộc tính kỹ thuật linh hoạt qua PostgreSQL JSONB)
-- **Cache & Search**: Redis 7 & Elasticsearch 8.x
-- **Tích hợp cổng thanh toán**: VNPAY (SHA512) & MoMo (HMAC SHA256)
-- **Đơn vị vận chuyển**: GHN (Giao Hàng Nhanh) & GHTK (Giao Hàng Tiết Kiệm)
-- **Hệ thống Email**: Nodemailer & SendGrid
+Website bán đồ gia dụng cho khách mua hàng, nhân viên vận hành và quản trị viên. Frontend dùng Next.js 14, React 18, TypeScript và Tailwind CSS. API dùng NestJS 10, PostgreSQL và Prisma.
 
----
+## Chạy thử
 
-## 🌟 PHÂN HỆ KHÁCH HÀNG (BUYER / STOREFRONT)
+Sao chép `.env.example` thành `.env` tại thư mục gốc. Tạo giá trị mới cho `POSTGRES_PASSWORD` và `JWT_SECRET` bằng `openssl rand -hex 32` cho mỗi biến. Đặt ba mật khẩu riêng cho dữ liệu demo nếu cần tạo đủ tài khoản. Dùng cơ sở dữ liệu thử khi chạy seed.
 
-1. **Quản lý tài khoản**: Đăng ký, đăng nhập JWT/OTP, sổ địa chỉ giao hàng.
-2. **Tìm kiếm & Bộ lọc chuyên sâu (Advanced Search & Filter)**:
-   - Lọc theo thương hiệu: Panasonic, Philips, Sunhouse, Apple...
-   - Lọc công nghệ tiết kiệm điện Inverter, khoảng giá, công suất, dung tích.
-   - Tìm kiếm thông minh qua từ khóa hoặc mã sản phẩm (SKU).
-3. **Trang Chi tiết Sản phẩm (Product Details)**:
-   - Bảng thông số kỹ thuật chi tiết theo thời gian thực (JSONB).
-   - Bộ chọn biến thể (Màu sắc, Dung tích, Công suất) tự động đồng bộ giá và kho.
-   - Trải nghiệm xoay ảnh 360 độ tương tác và video thực tế.
-   - Đánh giá & Bình luận (Review & Rating) kèm hình ảnh thực tế từ người mua.
-   - Gợi ý mua kèm phụ kiện (Cross-sell Bundle Deals): mua máy giặt gợi ý chân đế chống rung + nước giặt xả.
-4. **So sánh sản phẩm (Product Comparison Matrix)**:
-   - Chọn từ 2 đến 4 sản phẩm cùng loại trên thanh cố định `ComparisonBar`.
-   - Bảng ma trận đối chiếu thông số kỹ thuật song song tại `/compare`.
-   - Tính năng "Chỉ hiển thị điểm khác biệt" (Highlight differences).
-5. **Giỏ hàng & Đặt hàng (Cart & Checkout)**:
-   - Quản lý giỏ hàng real-time.
-   - Lựa chọn dịch vụ đi kèm: Dịch vụ lắp đặt tận nơi, Gói bảo hành vàng mở rộng 24 tháng.
-   - Áp dụng mã giảm giá / Voucher engine (`GIAM50K`, `INVERTER500`).
-   - Đa cổng thanh toán: VNPAY QR, Ví MoMo, COD, Trả góp 0%.
-   - Lựa chọn khung giờ giao hàng thuận tiện (Giờ hành chính, buổi tối, cuối tuần).
-6. **Theo dõi đơn hàng & Bảo hành**:
-   - Tra cứu tiến trình đơn hàng 5 bước thời gian thực (`/tra-cuu-don-hang`).
-   - Tra cứu Bảo hành điện tử công khai theo SĐT hoặc mã Serial/IMEI (`/tra-cuu-bao-hanh`).
+```bash
+docker compose up -d postgres redis elasticsearch
+docker compose build backend frontend
+docker compose run --rm backend npx prisma migrate deploy
+docker compose run --rm backend npm run prisma:seed
+docker compose up -d backend frontend
+```
 
-# repo_h
+Website chạy ở `http://localhost:3000`. API ở `http://localhost:5000/api`, Swagger ở `/api/docs`.
+
+Compose tạo URL kết nối từ thông tin PostgreSQL. Nếu tên người dùng hoặc mật khẩu chứa ký tự cần mã hóa trong URL, điền `COMPOSE_DATABASE_URL` với thông tin đã mã hóa và hostname `postgres`. Với volume PostgreSQL đã có dữ liệu, hãy đổi mật khẩu trên tài khoản database rồi cập nhật cấu hình ứng dụng. Biến `POSTGRES_PASSWORD` được dùng khi PostgreSQL khởi tạo volume mới.
+
+Để chạy bằng Node, cài dependencies riêng trong `backend/` và `frontend/`. Điền `JWT_SECRET` và chuỗi kết nối `DATABASE_URL` thực tế trong `backend/.env`, rồi chạy `npx prisma generate`, `npx prisma migrate deploy`, `npm run prisma:seed` và `npm run start:dev` trong `backend/`. Chạy `npm run dev` trong `frontend/`.
+
+Với cơ sở dữ liệu đã tạo bảng bằng `db push` trước đây, đối chiếu schema với migration `20261106000000_baseline`. Nếu trùng khớp, đánh dấu migration đó đã áp dụng bằng `npx prisma migrate resolve --applied 20261106000000_baseline` trước khi chạy các migration mới. Kiểm tra trên bản sao cơ sở dữ liệu trước khi áp dụng cho môi trường đang phục vụ.
+
+## Dữ liệu và luồng kiểm thử
+
+| Vai trò | Tài khoản demo | Điểm vào |
+|---|---|---|
+| Buyer | `buyer@techstore.vn` | `/tai-khoan`, `/products`, `/checkout` |
+| Staff | `staff@techstore.vn` | `/portal` |
+| Admin | `admin@techstore.vn` | `/admin` |
+
+Seed sử dụng `DEMO_BUYER_PASSWORD`, `DEMO_STAFF_PASSWORD` và `DEMO_ADMIN_PASSWORD` cho các tài khoản tương ứng. Khi có Buyer, seed thêm hai đơn COD đã giao với trạng thái thu tiền khác nhau để đối chiếu báo cáo.
+
+1. Buyer lọc sản phẩm, chọn biến thể, lưu yêu thích, so sánh và đặt đơn COD. Thử gửi lại yêu cầu checkout và kiểm tra chỉ có một đơn.
+2. Staff tiếp nhận, đóng gói, giao đơn, xác nhận đã thu tiền và kiểm tra tồn theo SKU. Buyer tải lại tiến độ, gửi đánh giá hoặc yêu cầu bảo hành. Staff phản hồi trong phần hỗ trợ.
+3. Admin đối chiếu doanh thu, doanh số theo SKU, công nợ và biểu đồ theo kỳ. Tạo danh mục, coupon hoặc Flash sale rồi kiểm tra giá trên sản phẩm và ở checkout.
+4. Thử coupon hết hạn, hai người cùng mua SKU cuối cùng, hủy đơn trước giao, đổi trả sau giao và tài khoản Buyer truy cập API Staff. Báo cáo ghi nhận đơn đã giao, trừ hàng trả đã duyệt và cho thấy số tiền còn phải thu đã đối soát. Bản này xử lý yêu cầu trả toàn đơn.
+
+## Cấu hình triển khai
+
+- Preview cần một PostgreSQL riêng và API NestJS có HTTPS. Cài `NEXT_PUBLIC_API_URL` ở frontend trước khi build. Cài URL frontend Preview vào `CORS_ORIGINS` của API tương ứng. Dùng mã nguồn và migration từ cùng một bản phát hành.
+- COD do Staff xác nhận. Chuyển khoản dùng `BANK_TRANSFER_BANK_NAME`, `BANK_TRANSFER_ACCOUNT_NUMBER` và `BANK_TRANSFER_ACCOUNT_NAME` để hiển thị thông tin đối soát.
+- MoMo sandbox cần thông tin tích hợp từ MoMo, URL HTTPS công khai cho `MOMO_IPN_URL` và `MOMO_REDIRECT_URL` trỏ về trang xác nhận trên frontend. Kiểm thử giao dịch thành công, thất bại và callback lặp bằng tài khoản thử trước khi demo.

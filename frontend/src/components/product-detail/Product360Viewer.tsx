@@ -1,149 +1,98 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
-import { RotateCcw, Video, Image as ImageIcon } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { useState, useRef } from 'react';
+import { ChevronLeft, ChevronRight, ImageOff } from 'lucide-react';
 
-interface Product360ViewerProps {
+const Product3DCanvasViewer = dynamic(() => import('@/components/3d/Product3DCanvasViewer'), {
+  ssr: false,
+  loading: () => <p role="status" className="p-10 text-center text-sm">Đang mở mô hình 3D…</p>,
+});
+
+type Mode = 'gallery' | '360' | '3d' | 'video';
+
+function videoEmbed(url?: string | null) {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    let id: string | null = null;
+    if (parsed.hostname === 'youtu.be') id = parsed.pathname.slice(1);
+    else if (['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(parsed.hostname)) {
+      id = parsed.pathname.startsWith('/embed/') ? parsed.pathname.slice('/embed/'.length) : parsed.searchParams.get('v');
+    }
+    if (id && id !== 'dQw4w9WgXcQ' && /^[\w-]{11}$/.test(id)) return `https://www.youtube-nocookie.com/embed/${id}`;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export default function Product360Viewer({ images, media360Urls = [], videoUrl, productName }: {
   images: string[];
   media360Urls?: string[];
   videoUrl?: string | null;
   productName: string;
-}
-
-export default function Product360Viewer({
-  images,
-  media360Urls = [],
-  videoUrl,
-  productName,
-}: Product360ViewerProps) {
-  const [mode, setMode] = useState<'gallery' | '360' | 'video'>('gallery');
-  const [selectedImage, setSelectedImage] = useState(images[0] || '');
+}) {
+  const [mode, setMode] = useState<Mode>('gallery');
+  const [imageIndex, setImageIndex] = useState(0);
   const [currentFrame, setCurrentFrame] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
-  const startX = useRef(0);
+  const [failedImage, setFailedImage] = useState<string>();
+  const start = useRef<number | null>(null);
+  const frames = media360Urls;
+  const embed = videoEmbed(videoUrl);
+  const image = mode === '360' ? frames[currentFrame] : images[imageIndex];
+  const modes: { value: Mode; title: string }[] = [{ value: 'gallery', title: 'Hình ảnh' }];
+  if (frames.length > 1) modes.push({ value: '360', title: 'Ảnh 360°' });
+  if (embed) modes.push({ value: 'video', title: 'Video' });
+  modes.push({ value: '3d', title: 'Mô hình 3D' });
 
-  const frames = media360Urls.length > 0 ? media360Urls : images;
-
-  // 360 Drag rotation handlers
-  const handleMouseDown = (e: React.MouseEvent) => {
-    setIsDragging(true);
-    startX.current = e.clientX;
-  };
-
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (!isDragging || frames.length <= 1) return;
-    const deltaX = e.clientX - startX.current;
-    if (Math.abs(deltaX) > 15) {
-      const step = deltaX > 0 ? 1 : -1;
-      setCurrentFrame((prev) => (prev + step + frames.length) % frames.length);
-      startX.current = e.clientX;
-    }
-  };
-
-  const handleMouseUp = () => setIsDragging(false);
+  function moveFrame(step: number) {
+    setCurrentFrame((frame) => (frame + step + frames.length) % frames.length);
+  }
 
   return (
-    <div className="space-y-4">
-      {/* Mode Switcher Tabs */}
-      <div className="flex items-center gap-2">
-        <button
-          onClick={() => setMode('gallery')}
-          className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-            mode === 'gallery'
-              ? 'bg-blue-600 text-white shadow-sm'
-              : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
-          }`}
-        >
-          <ImageIcon className="w-3.5 h-3.5" />
-          <span>Hình ảnh</span>
-        </button>
-
-        {frames.length > 0 && (
-          <button
-            onClick={() => setMode('360')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-              mode === '360'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
-            }`}
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Xoay 360° tương tác</span>
+    <div className="space-y-3">
+      <nav aria-label="Nội dung đa phương tiện" className="flex flex-wrap gap-2">
+        {modes.map(({ value, title }) => (
+          <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${mode === value ? 'border-blue-700 bg-blue-700 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400'}`}>
+            {title}
           </button>
-        )}
-
-        {videoUrl && (
-          <button
-            onClick={() => setMode('video')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-              mode === 'video'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
-            }`}
-          >
-            <Video className="w-3.5 h-3.5" />
-            <span>Video thực tế</span>
-          </button>
-        )}
-      </div>
-
-      {/* Main Display Stage */}
-      <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden h-[420px] flex items-center justify-center p-4 relative select-none">
-        {mode === 'gallery' && (
-          /* eslint-disable-next-line @next/next/no-img-element */
-          <img
-            src={selectedImage}
-            alt={productName}
-            className="max-h-full max-w-full object-contain"
-          />
-        )}
-
-        {mode === '360' && (
-          <div
-            onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
-            className="w-full h-full flex flex-col items-center justify-center cursor-ew-resize relative"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
+        ))}
+      </nav>
+      {mode === '3d' ? <Product3DCanvasViewer productName={productName} /> : (
+        <div className="relative grid aspect-[5/4] w-full place-items-center overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          {mode === 'video' && embed ? (
+            <iframe src={embed} title={`Video về ${productName}`} allowFullScreen className="absolute inset-0 h-full w-full" />
+          ) : image && failedImage !== image ? (
             <img
-              src={frames[currentFrame]}
-              alt={`360 Frame ${currentFrame}`}
-              className="max-h-full max-w-full object-contain pointer-events-none"
+              src={image}
+              alt={productName}
+              draggable={false}
+              onError={() => setFailedImage(image)}
+              onPointerDown={(event) => { if (mode === '360') start.current = event.clientX; }}
+              onPointerUp={(event) => {
+                if (mode === '360' && start.current !== null) {
+                  const delta = event.clientX - start.current;
+                  if (Math.abs(delta) > 20) moveFrame(delta > 0 ? 1 : -1);
+                  start.current = null;
+                }
+              }}
+              className="absolute inset-0 h-full w-full object-contain p-3"
             />
-            <div className="absolute bottom-3 bg-black/70 text-white text-xs px-3 py-1 rounded-full flex items-center gap-1.5 backdrop-blur-sm">
-              <RotateCcw className="w-3.5 h-3.5 animate-spin" />
-              <span>Kéo chuột sang trái / phải để xoay 360 độ</span>
+          ) : <p className="flex items-center gap-2 text-sm text-slate-600"><ImageOff className="h-5 w-5" /> Chưa tải được hình ảnh</p>}
+          {mode === '360' && (
+            <div className="absolute inset-x-3 bottom-3 flex justify-between">
+              <button type="button" onClick={() => moveFrame(-1)} aria-label="Góc ảnh trước" className="rounded-lg border bg-white p-2"><ChevronLeft className="h-5 w-5" /></button>
+              <button type="button" onClick={() => moveFrame(1)} aria-label="Góc ảnh sau" className="rounded-lg border bg-white p-2"><ChevronRight className="h-5 w-5" /></button>
             </div>
-          </div>
-        )}
-
-        {mode === 'video' && videoUrl && (
-          <div className="w-full h-full flex items-center justify-center bg-black rounded-xl overflow-hidden">
-            <iframe
-              src="https://www.youtube.com/embed/dQw4w9WgXcQ"
-              title="Product Video"
-              className="w-full h-full"
-              allowFullScreen
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Thumbnails list in Gallery mode */}
+          )}
+        </div>
+      )}
       {mode === 'gallery' && images.length > 1 && (
-        <div className="flex gap-3 overflow-x-auto pb-1">
-          {images.map((img, idx) => (
-            <button
-              key={idx}
-              onClick={() => setSelectedImage(img)}
-              className={`w-20 h-20 rounded-xl border p-1 bg-white shrink-0 overflow-hidden transition ${
-                selectedImage === img ? 'border-blue-600 ring-2 ring-blue-100' : 'border-gray-200'
-              }`}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={img} alt="Thumb" className="w-full h-full object-contain" />
+        <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Ảnh sản phẩm">
+          {images.map((item, index) => (
+            <button key={`${item}-${index}`} type="button" aria-label={`Ảnh ${index + 1}`} aria-pressed={imageIndex === index} onClick={() => setImageIndex(index)} className={`h-16 w-16 shrink-0 overflow-hidden rounded-lg border bg-white p-1 ${imageIndex === index ? 'border-blue-700 ring-1 ring-blue-600' : 'border-slate-200'}`}>
+              <img src={item} alt="" className="h-full w-full object-contain" loading="lazy" />
             </button>
           ))}
         </div>

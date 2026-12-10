@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 
@@ -57,6 +57,10 @@ export class GhnService {
   }
 
   async createShippingOrder(orderData: any): Promise<{ trackingCode: string; expectedDelivery: Date; fee: number }> {
+    const token = this.configService.get<string>('GHN_API_TOKEN');
+    if (!token || token === 'DEMO_GHN_TOKEN' || token.startsWith('your_')) {
+      throw new ServiceUnavailableException('Chưa cấu hình tài khoản vận chuyển GHN');
+    }
     try {
       const client = this.getClient();
       const response = await client.post('/v2/shipping-order/create', {
@@ -88,19 +92,9 @@ export class GhnService {
           fee: response.data.data.total_fee,
         };
       }
-    } catch (err: any) {
-      this.logger.warn(`GHN create order sandbox simulator used: ${err.message}`);
+    } catch {
+      this.logger.warn('GHN không phản hồi khi tạo vận đơn');
     }
-
-    // Mock tracking code for development / test environments
-    const mockCode = `GHN${Date.now().toString().slice(-8)}`;
-    const nextThreeDays = new Date();
-    nextThreeDays.setDate(nextThreeDays.getDate() + 3);
-
-    return {
-      trackingCode: mockCode,
-      expectedDelivery: nextThreeDays,
-      fee: 35000,
-    };
+    throw new ServiceUnavailableException('Chưa tạo được vận đơn GHN. Kiểm tra kết quả tại đơn vị vận chuyển trước khi thử lại.');
   }
 }

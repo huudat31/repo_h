@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ShoppingCart, Scale, Star, Check } from 'lucide-react';
+import { ImageOff, Scale, Star } from 'lucide-react';
+import { addToCart, getCart } from '@/lib/cart-store';
 import { formatPrice } from '@/lib/formatters';
-import { addToCart } from '@/lib/cart-store';
-import { addToCompare, removeFromCompare, getCompareList } from '@/lib/compare-store';
+import { addToCompare, getCompareList, removeFromCompare } from '@/lib/compare-store';
+import FavoriteButton from './buyer/FavoriteButton';
 
 export interface ProductCardProps {
   product: {
@@ -14,260 +15,102 @@ export interface ProductCardProps {
     slug: string;
     price: number;
     originalPrice?: number | null;
+    flashPrice?: number | null;
+    flashSaleEndsAt?: string | null;
     images: string[];
-    category?: { name: string; slug?: string };
-    brand?: { name: string; slug?: string };
-    specs?: Record<string, any>;
+    categoryId?: string;
+    category?: { name: string; id?: string; slug?: string } | null;
+    brand?: { name: string; slug: string } | null;
+    specs?: Record<string, unknown> | null;
     avgRating?: number | null;
     reviewCount?: number;
+    stock?: number;
+    availableStock?: number;
+    hasVariants?: boolean;
   };
-  featuredBadge?: string;
 }
 
-const FALLBACK_IMAGE = 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&w=600&q=80';
-
-export default function ProductCard({ product, featuredBadge }: ProductCardProps) {
-  const [isComparing, setIsComparing] = useState(false);
-  const [addedNotice, setAddedNotice] = useState(false);
-
-  const initialImage = product.images?.[0] || FALLBACK_IMAGE;
-  const [imgSrc, setImgSrc] = useState(initialImage);
-
-  useEffect(() => {
-    setImgSrc(product.images?.[0] || FALLBACK_IMAGE);
-  }, [product.images]);
-
-  const discountPercent =
-    product.originalPrice && product.originalPrice > product.price
-      ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
-      : null;
-
-  const savingAmount =
-    product.originalPrice && product.originalPrice > product.price
-      ? product.originalPrice - product.price
-      : 0;
+export default function ProductCard({ product }: ProductCardProps) {
+  const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState('');
+  const [cartMessage, setCartMessage] = useState('');
+  const [imageFailed, setImageFailed] = useState(false);
+  const image = product.images?.[0];
+  const discounted = Boolean(product.flashPrice != null && product.flashPrice < product.price && product.flashSaleEndsAt && new Date(product.flashSaleEndsAt).getTime() > Date.now());
+  const price = discounted ? product.flashPrice! : product.price;
+  const previousPrice = discounted ? product.price : product.originalPrice;
+  const stock = product.availableStock ?? product.stock;
+  const specs = [
+    product.specs?.dung_tich,
+    product.specs?.cong_suat,
+    product.specs?.cong_suat_w,
+  ].filter((spec): spec is string | number => typeof spec === 'string' || typeof spec === 'number');
 
   useEffect(() => {
-    const list = getCompareList();
-    setIsComparing(list.some((p) => p.id === product.id));
-
-    const handleSync = () => {
-      const current = getCompareList();
-      setIsComparing(current.some((p) => p.id === product.id));
-    };
-    window.addEventListener('compare_updated', handleSync);
-    return () => window.removeEventListener('compare_updated', handleSync);
+    function update() {
+      setComparing(getCompareList().some((item) => item.id === product.id));
+    }
+    update();
+    window.addEventListener('compare_updated', update);
+    return () => window.removeEventListener('compare_updated', update);
   }, [product.id]);
 
-  const handleQuickAdd = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    addToCart({
+  function toggleCompare() {
+    setCompareError('');
+    if (comparing) {
+      removeFromCompare(product.id);
+      return;
+    }
+    const result = addToCompare({
       id: product.id,
       name: product.name,
       slug: product.slug,
-      price: product.price,
-      image: imgSrc,
-      specs: product.specs,
+      price,
+      image: image ?? '',
+      brandName: product.brand?.name,
+      categoryId: product.categoryId ?? product.category?.id,
+      specs: product.specs ?? undefined,
     });
-    setAddedNotice(true);
-    setTimeout(() => setAddedNotice(false), 1800);
-  };
-
-  const handleToggleCompare = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (isComparing) {
-      removeFromCompare(product.id);
-    } else {
-      const res = addToCompare({
-        id: product.id,
-        name: product.name,
-        slug: product.slug,
-        price: product.price,
-        image: imgSrc,
-        brandName: product.brand?.name,
-        specs: product.specs,
-      });
-      if (!res.success && res.message) {
-        alert(res.message);
-      }
-    }
-  };
-
-  // Trích xuất 2 thông số kỹ thuật cốt lõi có giá trị thực tế
-  const badges: string[] = [];
-  if (product.specs) {
-    const s = product.specs;
-    const cpuStr = String(s.cpu || s.bo_xu_ly || '');
-    if (cpuStr.includes('A18 Pro')) badges.push('Apple A18 Pro');
-    else if (cpuStr.includes('M3 Pro')) badges.push('Apple M3 Pro');
-    else if (cpuStr.includes('M4')) badges.push('Apple M4');
-    else if (cpuStr.includes('Ultra 9')) badges.push('Intel Ultra 9');
-    else if (cpuStr.includes('Snapdragon 8 Gen 3')) badges.push('Snapdragon 8 Gen 3');
-    else if (cpuStr) badges.push(cpuStr.split(' ')[0]);
-
-    if (s.ram) badges.push(String(s.ram).includes('RAM') ? String(s.ram) : `${s.ram} RAM`);
-    if (s.inverter || (s.cong_nghe_tiet_kiem && String(s.cong_nghe_tiet_kiem).includes('Inverter'))) {
-      badges.push('Inverter 5★');
-    }
-    if (s.kich_thuoc_man_hinh) badges.push(String(s.kich_thuoc_man_hinh).split('(')[0].trim());
-    if (s.chong_on) badges.push('Chống ồn ANC');
-    if (s.dung_tich) badges.push(String(s.dung_tich).split('(')[0].trim());
+    if (!result.success) setCompareError(result.message ?? '');
   }
 
-  const displayedBadges = badges.slice(0, 2);
+  function quickAdd() {
+    const quantity = getCart().find((item) => item.id === product.id)?.quantity ?? 0;
+    if (stock != null && quantity >= stock) {
+      setCartMessage('Giỏ đã đạt số lượng có thể đặt.');
+      return;
+    }
+    addToCart({ id: product.id, name: product.name, slug: product.slug, price, image: image ?? '', specs: product.specs ?? undefined });
+    setCartMessage('Đã thêm vào giỏ.');
+  }
 
   return (
-    <div className="bg-white rounded-2xl border border-[#E5E7EB] hover:border-[#2563EB] hover:shadow-md transition-all duration-300 flex flex-col group relative overflow-hidden">
-      {/* Top Banner & Quick Badges */}
-      <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between pointer-events-none">
-        <div className="flex flex-col gap-1 items-start">
-          {discountPercent && discountPercent > 0 ? (
-            <span className="bg-[#EF4444] text-white text-[10px] font-bold px-2 py-0.5 rounded shadow-2xs">
-              Giảm {discountPercent}%
-            </span>
-          ) : featuredBadge ? (
-            <span className="bg-[#2563EB] text-white text-[10px] font-bold px-2 py-0.5 rounded shadow-2xs">
-              {featuredBadge}
-            </span>
-          ) : (
-            <span className="bg-[#16A34A] text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-2xs">
-              Chính hãng
-            </span>
-          )}
-
-          <span className="bg-[#F5F7FA] text-[#4B5563] border border-[#E5E7EB] text-[10px] font-medium px-1.5 py-0.2 rounded">
-            Trả góp 0%
-          </span>
-        </div>
-
-        {/* Nút so sánh nhanh */}
-        <button
-          onClick={handleToggleCompare}
-          title={isComparing ? 'Đã thêm vào so sánh' : 'So sánh thông số'}
-          className={`pointer-events-auto p-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition border ${
-            isComparing
-              ? 'bg-[#2563EB] border-[#2563EB] text-white'
-              : 'bg-white/95 border-[#E5E7EB] text-[#6B7280] hover:text-[#2563EB] hover:border-[#2563EB]'
-          }`}
-        >
-          <Scale className="w-3.5 h-3.5" />
-          <span className="text-[10px] font-medium hidden sm:inline">
-            {isComparing ? 'Đã chọn' : 'So sánh'}
-          </span>
-        </button>
-      </div>
-
-      {/* Product Image Stage (Aspect 1:1 Canvas Studio) */}
-      <Link
-        href={`/products/${product.slug}`}
-        className="relative block aspect-square bg-[#F8FAFC] p-6 overflow-hidden flex items-center justify-center border-b border-[#F3F4F6] group-hover:bg-blue-50/20 transition-colors"
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={imgSrc}
-          alt={product.name}
-          loading="lazy"
-          onError={() => setImgSrc(FALLBACK_IMAGE)}
-          className="w-full h-full object-contain object-center group-hover:scale-108 transition-transform duration-300 drop-shadow-2xs"
-        />
+    <article className="flex h-full min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white transition hover:border-blue-300 hover:shadow-sm">
+      <Link className="grid aspect-[5/4] place-items-center overflow-hidden bg-slate-100" href={`/products/${product.slug}`} tabIndex={-1} aria-hidden="true">
+        {image && !imageFailed ? <img src={image} alt="" loading="lazy" onError={() => setImageFailed(true)} className="h-full w-full object-contain mix-blend-multiply" /> : <ImageOff className="h-6 w-6 text-slate-400" />}
       </Link>
-
-      {/* Product Info */}
-      <div className="p-4 flex-1 flex flex-col justify-between">
-        <div>
-          {/* Brand & Category & Rating */}
-          <div className="flex items-center justify-between gap-1 mb-1.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#9CA3AF]">
-              {product.brand && (
-                <span className="text-[#2563EB] tracking-wider uppercase text-[10px]">
-                  {product.brand.name}
-                </span>
-              )}
-              {product.brand && product.category && <span>·</span>}
-              {product.category && (
-                <span className="truncate max-w-[110px] font-medium text-[#6B7280] text-[10px]">
-                  {product.category.name}
-                </span>
-              )}
-            </div>
-
-            {/* Rating Stars */}
-            <div className="flex items-center gap-0.5 text-[11px] text-[#F59E0B] font-bold shrink-0">
-              <Star className="w-3 h-3 fill-[#F59E0B] text-[#F59E0B]" />
-              <span>{product.avgRating ? product.avgRating.toFixed(1) : '4.9'}</span>
-            </div>
-          </div>
-
-          {/* Product Name */}
-          <Link
-            href={`/products/${product.slug}`}
-            className="font-bold text-[#111827] group-hover:text-[#2563EB] line-clamp-2 text-xs sm:text-sm leading-snug mb-2 transition-colors min-h-[2.5rem]"
-          >
-            {product.name}
-          </Link>
-
-          {/* Core Specs Pills */}
-          {displayedBadges.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 mb-3">
-              {displayedBadges.map((badge, idx) => (
-                <span
-                  key={idx}
-                  className="bg-[#F5F7FA] border border-[#E5E7EB] text-[#4B5563] text-[10px] font-medium px-2 py-0.5 rounded"
-                >
-                  {badge}
-                </span>
-              ))}
-            </div>
-          )}
+      <div className="flex flex-1 flex-col gap-2 p-3 sm:p-4">
+        <p className="flex flex-wrap items-center gap-x-2 text-xs font-medium text-slate-600">
+          {product.brand?.name}{product.avgRating != null && product.reviewCount ? <span className="inline-flex items-center gap-1"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-hidden="true" /> {product.avgRating} ({product.reviewCount})</span> : null}
+        </p>
+        <h3 className="text-sm font-semibold leading-5 text-slate-900"><Link className="line-clamp-2 hover:text-blue-800" href={`/products/${product.slug}`}>{product.name}</Link></h3>
+        {specs.length > 0 && <p className="line-clamp-1 text-xs text-slate-600">{Array.from(new Set(specs)).join(' · ')}</p>}
+        <div className="mt-auto flex flex-wrap items-baseline gap-x-2 pt-1">
+          <strong className="whitespace-nowrap text-base tabular-nums text-blue-900">{formatPrice(price)}</strong>
+          {previousPrice != null && previousPrice > price && <span className="whitespace-nowrap text-xs text-slate-500 line-through">{formatPrice(previousPrice)}</span>}
+          {discounted && <span className="text-xs font-semibold text-rose-700">Flash sale</span>}
         </div>
-
-        {/* Pricing Box & CTA */}
-        <div className="mt-2 pt-3 border-t border-[#F3F4F6] flex items-end justify-between gap-2">
-          <div>
-            {/* Giá bán nổi bật */}
-            <div className="text-base sm:text-lg font-black text-[#EF4444] leading-tight">
-              {formatPrice(product.price)}
-            </div>
-
-            {/* Giá cũ & Tiết kiệm */}
-            <div className="flex items-center gap-1.5 mt-0.5">
-              {product.originalPrice && product.originalPrice > product.price ? (
-                <>
-                  <span className="text-[11px] text-[#9CA3AF] line-through font-medium">
-                    {formatPrice(product.originalPrice)}
-                  </span>
-                  {savingAmount > 0 && (
-                    <span className="text-[10px] font-bold text-[#16A34A] hidden sm:inline">
-                      -{formatPrice(savingAmount)}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="text-[10px] font-medium text-[#6B7280]">Giao nhanh 2H</span>
-              )}
-            </div>
-          </div>
-
-          {/* Nút thêm vào giỏ */}
-          <button
-            onClick={handleQuickAdd}
-            title="Thêm vào giỏ hàng"
-            className={`p-2.5 rounded-xl transition-all duration-200 shrink-0 flex items-center justify-center ${
-              addedNotice
-                ? 'bg-[#16A34A] text-white scale-105'
-                : 'bg-[#F5F7FA] text-[#111827] hover:bg-[#2563EB] hover:text-white border border-[#E5E7EB] hover:border-[#2563EB]'
-            }`}
-          >
-            {addedNotice ? (
-              <Check className="w-4 h-4" />
-            ) : (
-              <ShoppingCart className="w-4 h-4" />
-            )}
+        {stock === 0 && <p className="text-xs font-medium text-slate-600">Tạm hết hàng</p>}
+        {product.hasVariants === false && stock !== 0 && <button type="button" onClick={quickAdd} className="mt-1 rounded-lg bg-blue-50 px-2 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100">Thêm vào giỏ</button>}
+        {cartMessage && <p role="status" className="text-xs text-slate-700">{cartMessage}</p>}
+        <div className="flex justify-between gap-1 pt-2">
+          <button type="button" aria-label={comparing ? 'Bỏ khỏi danh sách so sánh' : 'Thêm vào danh sách so sánh'} aria-pressed={comparing} onClick={toggleCompare} className={`inline-flex h-9 items-center gap-1 rounded-lg border px-2 text-xs font-semibold ${comparing ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-800'}`}>
+            <Scale className="h-4 w-4" aria-hidden="true" /> <span>So sánh</span>
           </button>
+          <FavoriteButton productId={product.id} />
         </div>
+        {compareError && <p role="status" className="text-xs text-red-700">{compareError}</p>}
       </div>
-    </div>
+    </article>
   );
 }

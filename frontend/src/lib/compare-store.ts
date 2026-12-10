@@ -5,6 +5,7 @@ export interface CompareProduct {
   price: number;
   image: string;
   brandName?: string;
+  categoryId?: string;
   specs?: Record<string, any>;
 }
 
@@ -33,6 +34,9 @@ export const addToCompare = (product: CompareProduct): { success: boolean; messa
   }
   if (current.length >= 4) {
     return { success: false, message: 'Chỉ có thể so sánh tối đa 4 sản phẩm cùng lúc' };
+  }
+  if (product.categoryId && current.some((item) => item.categoryId && item.categoryId !== product.categoryId)) {
+    return { success: false, message: 'Hãy chọn sản phẩm cùng danh mục để so sánh.' };
   }
   current.push(product);
   saveCompareList(current);

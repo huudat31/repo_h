@@ -1,41 +1,42 @@
-import { Controller, Get, Post, Patch, Query, Body, Param, UseGuards } from '@nestjs/common';
-import { WarrantyService } from './warranty.service';
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
-import { RolesGuard } from '../auth/roles.guard';
-import { Roles } from '../auth/roles.decorator';
 import { Role } from '@prisma/client';
+import { WarrantyService } from './warranty.service';
+
+type Actor = { user: { id: string; role: Role } };
 
 @Controller('warranty')
 export class WarrantyController {
   constructor(private readonly warrantyService: WarrantyService) {}
 
   @Get('lookup')
-  async lookup(@Query('keyword') keyword: string) {
+  lookup(@Query('keyword') keyword: string) {
     return this.warrantyService.lookup(keyword);
   }
 
-  @UseGuards(AuthGuard('jwt'), RolesGuard)
-  @Roles(Role.ADMIN)
-  @Get()
-  async findAll() {
-    return this.warrantyService.findAll();
+  @Get('requests')
+  @UseGuards(AuthGuard('jwt'))
+  requests(@Req() request: Actor) {
+    return this.warrantyService.requests(request.user.id);
   }
 
-  @UseGuards(AuthGuard('jwt'), RolesGuard)
-  @Roles(Role.ADMIN)
-  @Post()
-  async create(@Body() body: any) {
-    return this.warrantyService.create(body);
+  @Post('requests')
+  @UseGuards(AuthGuard('jwt'))
+  create(@Req() request: Actor, @Body() body: { orderItemId?: string; message?: string }) {
+    return this.warrantyService.createRequest(request.user.id, body);
   }
 
-  @UseGuards(AuthGuard('jwt'), RolesGuard)
-  @Roles(Role.ADMIN)
-  @Patch(':id/status')
-  async updateStatus(
-    @Param('id') id: string,
-    @Body('status') status: string,
-    @Body('claimNote') claimNote?: string,
-  ) {
-    return this.warrantyService.updateStatus(id, status, claimNote);
+  @Get('staff/requests')
+  @UseGuards(AuthGuard('jwt'))
+  staffRequests(@Req() request: Actor) {
+    if (request.user.role === Role.CUSTOMER) throw new ForbiddenException();
+    return this.warrantyService.requests();
+  }
+
+  @Patch('staff/requests/:id')
+  @UseGuards(AuthGuard('jwt'))
+  respond(@Req() request: Actor, @Param('id') id: string, @Body() body: { status?: string; response?: string }) {
+    if (request.user.role === Role.CUSTOMER) throw new ForbiddenException();
+    return this.warrantyService.respond(id, body);
   }
 }

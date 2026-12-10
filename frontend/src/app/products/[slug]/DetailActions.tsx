@@ -1,120 +1,104 @@
 'use client';
 
-import React, { useState } from 'react';
-import Link from 'next/link';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ShoppingCart, Zap, Check, ArrowRight, X } from 'lucide-react';
-import { addToCart } from '@/lib/cart-store';
+import { ShoppingBag } from 'lucide-react';
+import { buttonClass } from '@/components/AddressFields';
+import FavoriteButton from '@/components/buyer/FavoriteButton';
+import ProductSpecsTable from '@/components/ProductSpecsTable';
+import type { ProductCardProps } from '@/components/ProductCard';
+import { addToCart, getCart } from '@/lib/cart-store';
+import { formatPrice } from '@/lib/formatters';
 
-export default function DetailActions({ product }: { product: any }) {
+export type DetailProduct = ProductCardProps['product'] & {
+  sku: string;
+  stock: number;
+  shortDescription?: string | null;
+  description?: string | null;
+  warrantyMonths?: number | null;
+  variants?: { id: string; name: string; sku: string; price: number; stock: number; specs?: Record<string, unknown> | null }[];
+};
+
+export default function DetailActions({ product }: { product: DetailProduct }) {
   const router = useRouter();
+  const variants = product.variants ?? [];
+  const [variantId, setVariantId] = useState(() => variants.find((variant) => variant.stock > 0)?.id ?? variants[0]?.id);
   const [quantity, setQuantity] = useState(1);
-  const [showNotification, setShowNotification] = useState(false);
+  const [message, setMessage] = useState('');
+  const variant = variants.find((item) => item.id === variantId);
+  const basePrice = variant?.price ?? product.price;
+  const onSale = product.flashPrice != null && product.flashPrice < basePrice && product.flashSaleEndsAt && new Date(product.flashSaleEndsAt).getTime() > Date.now();
+  const price = onSale ? product.flashPrice! : basePrice;
+  const comparePrice = onSale ? basePrice : variant ? null : product.originalPrice;
+  const stock = variant?.stock ?? product.stock;
+  const specs = { ...product.specs, ...variant?.specs };
 
-  const handleAddToCart = () => {
-    addToCart(
-      {
-        id: product.id,
-        name: product.name,
-        slug: product.slug,
-        price: product.price,
-        image: product.images?.[0] || '',
-        specs: product.specs,
-      },
-      quantity
-    );
-
-    setShowNotification(true);
-  };
-
-  const handleBuyNow = () => {
-    handleAddToCart();
-    router.push('/checkout');
-  };
+  function add(checkout: boolean) {
+    const id = variant?.id ?? product.id;
+    const inCart = getCart().find((item) => item.id === id)?.quantity ?? 0;
+    if (stock <= 0 || quantity + inCart > stock) {
+      setMessage(`Giỏ hàng hiện có ${inCart}. Chỉ còn ${stock} sản phẩm có thể đặt.`);
+      return;
+    }
+    addToCart({
+      id,
+      productId: product.id,
+      variantId: variant?.id,
+      name: variant ? `${product.name} · ${variant.name}` : product.name,
+      slug: product.slug,
+      price,
+      image: product.images?.[0] || '',
+      specs,
+    }, quantity);
+    if (checkout) router.push('/checkout');
+    else setMessage('Đã thêm vào giỏ hàng.');
+  }
 
   return (
-    <div className="space-y-4">
-      {/* Quantity Selector */}
-      <div className="flex items-center gap-3">
-        <span className="text-sm font-medium text-gray-700">Số lượng:</span>
-        <div className="flex items-center border border-gray-300 rounded-lg overflow-hidden bg-white">
-          <button
-            onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-            className="px-3 py-1.5 text-gray-600 hover:bg-gray-100 font-bold transition"
-          >
-            -
-          </button>
-          <span className="px-4 py-1.5 text-sm font-semibold text-gray-800">{quantity}</span>
-          <button
-            onClick={() => setQuantity((q) => q + 1)}
-            className="px-3 py-1.5 text-gray-600 hover:bg-gray-100 font-bold transition"
-          >
-            +
-          </button>
+    <div className="space-y-5">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          {product.brand && <p className="text-sm font-semibold text-blue-800">{product.brand.name}</p>}
+          <h1 className="mt-1 text-2xl font-bold leading-tight tracking-tight text-slate-900 sm:text-3xl">{product.name}</h1>
+          <p className="mt-2 text-xs leading-5 text-slate-600">Mã sản phẩm {variant?.sku ?? product.sku}</p>
         </div>
+        <FavoriteButton productId={product.id} />
       </div>
-
-      {/* Buttons */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <button
-          onClick={handleAddToCart}
-          className="flex-1 py-3 px-6 rounded-xl border-2 border-blue-600 text-blue-600 font-bold text-sm flex items-center justify-center gap-2 hover:bg-blue-50 transition"
-        >
-          <ShoppingCart className="w-5 h-5" />
-          <span>Thêm Vào Giỏ Hàng</span>
-        </button>
-
-        <button
-          onClick={handleBuyNow}
-          className="flex-1 py-3 px-6 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md hover:shadow-lg hover:from-red-700 hover:to-rose-700 transition"
-        >
-          <Zap className="w-5 h-5" />
-          <span>Mua Ngay</span>
-        </button>
+      {(product.shortDescription || product.description) && <p className="text-sm leading-relaxed text-slate-700">{product.shortDescription || product.description}</p>}
+      <div className="flex flex-wrap items-baseline gap-2 rounded-xl border border-slate-200 bg-white p-4">
+        <strong className="text-2xl text-blue-900 sm:text-3xl">{formatPrice(price)}</strong>
+        {comparePrice != null && comparePrice > price && <span className="text-sm text-slate-500 line-through">{formatPrice(comparePrice)}</span>}
+        {onSale && <span className="text-sm font-semibold text-rose-700">Flash sale</span>}
+        <p className={`w-full text-sm font-medium ${stock > 0 ? 'text-emerald-800' : 'text-slate-600'}`} role="status">{stock > 0 ? (stock <= 5 ? `Còn ${stock} sản phẩm` : 'Còn hàng') : 'Tạm hết hàng'}</p>
       </div>
-
-      {/* Quick Navigation Notification when Item Added */}
-      {showNotification && (
-        <div className="p-4 bg-green-50 border border-green-200 rounded-2xl space-y-3 animate-in fade-in slide-in-from-top-2">
-          <div className="flex items-center justify-between text-xs text-green-800 font-bold">
-            <span className="flex items-center gap-1.5">
-              <Check className="w-4 h-4 text-green-600" />
-              Đã thêm {quantity} sản phẩm vào giỏ hàng thành công!
-            </span>
-            <button
-              onClick={() => setShowNotification(false)}
-              className="text-green-600 hover:text-green-800"
-            >
-              <X className="w-4 h-4" />
-            </button>
+      {variants.length > 0 && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-semibold">Chọn phiên bản</legend>
+          <div className="flex flex-wrap gap-2">
+            {variants.map((option) => (
+              <label key={option.id} className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 text-sm ${variantId === option.id ? 'border-blue-500 bg-blue-50 text-blue-800' : 'border-slate-200 bg-white'}`}>
+                <input className="mt-1" type="radio" name="variant" checked={variantId === option.id} onChange={() => { setVariantId(option.id); setQuantity(1); setMessage(''); }} />
+                <span>{option.name}{option.stock === 0 && <span className="block text-xs text-slate-600">Tạm hết hàng</span>}</span>
+              </label>
+            ))}
           </div>
-
-          <div className="flex items-center gap-2 flex-wrap pt-1">
-            <Link
-              href="/cart"
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5"
-            >
-              <ShoppingCart className="w-3.5 h-3.5" />
-              <span>Xem Giỏ Hàng</span>
-            </Link>
-
-            <Link
-              href="/checkout"
-              className="px-4 py-2 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5"
-            >
-              <Zap className="w-3.5 h-3.5" />
-              <span>Thanh Toán Ngay</span>
-            </Link>
-
-            <Link
-              href="/products"
-              className="px-3.5 py-2 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-xl text-xs font-semibold transition"
-            >
-              Tiếp tục mua hàng
-            </Link>
-          </div>
-        </div>
+        </fieldset>
       )}
+      <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="product-quantity" className="text-sm font-medium text-slate-700">Số lượng</label>
+        <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-white">
+          <button className="w-9 px-2 py-1.5 hover:bg-slate-100 disabled:opacity-50" aria-label="Giảm số lượng" disabled={quantity <= 1 || stock === 0} onClick={() => setQuantity(quantity - 1)}>−</button>
+          <output id="product-quantity" className="min-w-9 px-2 py-1.5 text-center text-sm font-semibold">{quantity}</output>
+          <button className="w-9 px-2 py-1.5 hover:bg-slate-100 disabled:opacity-50" aria-label="Tăng số lượng" disabled={quantity >= stock} onClick={() => setQuantity(quantity + 1)}>+</button>
+        </div>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <button className={`${buttonClass} gap-2`} disabled={stock <= 0} onClick={() => add(false)}><ShoppingBag className="h-4 w-4" /> Thêm vào giỏ</button>
+        <button className="rounded-lg border border-blue-700 bg-white px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-60" disabled={stock <= 0} onClick={() => add(true)}>Mua ngay</button>
+      </div>
+      {message && <p role="status" className="text-sm font-medium text-slate-800">{message}</p>}
+      <p className="text-sm text-slate-700"><strong>Bảo hành</strong> · {product.warrantyMonths != null ? `${product.warrantyMonths} tháng` : 'Thông tin theo đơn hàng'}</p>
+      <ProductSpecsTable specs={specs} />
     </div>
   );
 }

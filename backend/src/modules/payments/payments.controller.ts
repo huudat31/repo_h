@@ -1,37 +1,64 @@
-import { Controller, Post, Body, Get, Query, Req, Res } from '@nestjs/common';
-import { PaymentsService } from './payments.service';
+import { Body, Controller, Get, HttpCode, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PaymentProvider } from '@prisma/client';
-import { Response, Request } from 'express';
+import { IsEnum, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { Response } from 'express';
+import { OptionalJwtGuard, SessionRequest } from '../auth/auth.guards';
+import { PaymentsService } from './payments.service';
+
+class CreatePaymentUrlDto {
+
+  @IsUUID()
+  orderId: string;
+
+  @IsEnum(PaymentProvider)
+  provider: PaymentProvider;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(24)
+  phone?: string;
+}
 
 @Controller('payments')
 export class PaymentsController {
-  constructor(private paymentsService: PaymentsService) {}
+  constructor(private paymentsService: PaymentsService, private config: ConfigService) {}
+
+
+  @Get('bank-details')
+  bankDetails() {
+    return this.paymentsService.bankDetails();
+  }
+
+
+  @UseGuards(OptionalJwtGuard)
 
   @Post('create-url')
-  async createUrl(
-    @Body('orderId') orderId: string,
-    @Body('provider') provider: PaymentProvider,
-    @Req() req: Request,
-  ) {
-    const ip = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1';
-    return this.paymentsService.createPaymentUrl(orderId, provider, ip);
+  createUrl(@Body() dto: CreatePaymentUrlDto, @Req() req: SessionRequest) {
+    return this.paymentsService.createPaymentUrl(dto.orderId, dto.provider, req.ip || '127.0.0.1', req.user, dto.phone);
   }
+
 
   @Get('vnpay/return')
-  async vnpayReturn(@Query() query: Record<string, any>, @Res() res: Response) {
-    const result = await this.paymentsService.handleVnpayReturn(query);
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-    const redirectUrl = `${appUrl}/checkout/success?orderCode=${result.orderCode}&status=${result.success ? 'success' : 'failed'}&message=${encodeURIComponent(result.message)}`;
-    return res.redirect(redirectUrl);
+  async vnpayReturn(@Query() query: Record<string, unknown>, @Res() res: Response) {
+    const order = await this.paymentsService.getVnpayReturn(query);
+    const url = new URL('/checkout/success', this.config.get('NEXT_PUBLIC_APP_URL', 'http://localhost:3000'));
+    if (order) url.searchParams.set('orderCode', order.orderCode);
+    url.searchParams.set('status', order?.paymentStatus === 'SUCCESS' ? 'success' : 'pending');
+    return res.redirect(url.toString());
   }
 
+
   @Get('vnpay/ipn')
-  async vnpayIpn(@Query() query: Record<string, any>) {
+  vnpayIpn(@Query() query: Record<string, unknown>) {
     return this.paymentsService.handleVnpayIpn(query);
   }
 
+
+  @HttpCode(204)
+
   @Post('momo/ipn')
-  async momoIpn(@Body() body: any) {
+  momoIpn(@Body() body: Record<string, unknown>) {
     return this.paymentsService.handleMomoIpn(body);
   }
 }

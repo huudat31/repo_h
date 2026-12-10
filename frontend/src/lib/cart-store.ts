@@ -1,5 +1,7 @@
 export interface CartItem {
   id: string;
+  productId?: string;
+  variantId?: string;
   name: string;
   slug: string;
   price: number;
@@ -28,6 +30,8 @@ export const saveCart = (items: CartItem[]): void => {
 
 export const addToCart = (product: {
   id: string;
+  productId?: string;
+  variantId?: string;
   name: string;
   slug: string;
   price: number;

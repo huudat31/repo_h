@@ -1,13 +1,20 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as crypto from 'crypto';
+import { createHmac, timingSafeEqual } from 'crypto';
 import axios from 'axios';
+import { isUUID } from 'class-validator';
 
 export interface CreateMomoParams {
   orderId: string;
+  orderCode: string;
   amount: number;
   orderInfo: string;
 }
+
+const ipnFields = [
+  'amount', 'extraData', 'message', 'orderId', 'orderInfo', 'orderType', 'partnerCode',
+  'payType', 'requestId', 'responseTime', 'resultCode', 'transId',
+];
 
 @Injectable()
 export class MomoService {
@@ -16,63 +23,49 @@ export class MomoService {
   constructor(private configService: ConfigService) {}
 
   async createPaymentUrl(params: CreateMomoParams): Promise<string> {
-    const partnerCode = this.configService.get<string>('MOMO_PARTNER_CODE', 'MOMO_DEMO');
-    const accessKey = this.configService.get<string>('MOMO_ACCESS_KEY', 'MOMO_ACCESS_KEY_DEMO');
-    const secretKey = this.configService.get<string>('MOMO_SECRET_KEY', 'MOMO_SECRET_KEY_DEMO');
+    const credentials = this.getCredentials();
+    const redirect = this.configService.get<string>('MOMO_REDIRECT_URL');
+    const ipnUrl = this.configService.get<string>('MOMO_IPN_URL');
+    if (!credentials || !redirect || !ipnUrl) throw new ServiceUnavailableException('Ví điện tử chưa được cấu hình');
+    const { partnerCode, accessKey, secretKey } = credentials;
+    const redirectUrl = new URL(redirect);
+    redirectUrl.searchParams.set('orderCode', params.orderCode);
     const endpoint = this.configService.get<string>('MOMO_ENDPOINT', 'https://test-payment.momo.vn/v2/gateway/api/create');
-    const redirectUrl = this.configService.get<string>('MOMO_REDIRECT_URL', 'http://localhost:3000/checkout/success');
-    const ipnUrl = this.configService.get<string>('MOMO_IPN_URL', 'http://localhost:5000/api/payments/momo/ipn');
-
-    const requestId = `${partnerCode}-${Date.now()}`;
+    const { orderId, orderInfo, amount } = params;
+    const requestId = orderId;
     const requestType = 'captureWallet';
     const extraData = '';
-
-    const rawSignature = `accessKey=${accessKey}&amount=${params.amount}&extraData=${extraData}&ipnUrl=${ipnUrl}&orderId=${params.orderId}&orderInfo=${params.orderInfo}&partnerCode=${partnerCode}&redirectUrl=${redirectUrl}&requestId=${requestId}&requestType=${requestType}`;
-
-    const signature = crypto.createHmac('sha256', secretKey).update(rawSignature).digest('hex');
-
-    const requestBody = {
-      partnerCode,
-      partnerName: 'TechStore',
-      storeId: 'TechStore001',
-      requestId,
-      amount: params.amount,
-      orderId: params.orderId,
-      orderInfo: params.orderInfo,
-      redirectUrl,
-      ipnUrl,
-      lang: 'vi',
-      requestType,
-      autoCapture: true,
-      extraData,
-      signature,
-    };
-
+    const rawSignature = `accessKey=${accessKey}&amount=${amount}&extraData=${extraData}&ipnUrl=${ipnUrl}&orderId=${orderId}&orderInfo=${orderInfo}&partnerCode=${partnerCode}&redirectUrl=${redirectUrl.toString()}&requestId=${requestId}&requestType=${requestType}`;
+    const signature = createHmac('sha256', secretKey).update(rawSignature).digest('hex');
     try {
-      const response = await axios.post(endpoint, requestBody, {
-        headers: { 'Content-Type': 'application/json' },
-      });
-
-      if (response.data && response.data.payUrl) {
-        return response.data.payUrl;
-      }
-
-      this.logger.warn(`MoMo responded without payUrl: ${JSON.stringify(response.data)}`);
-      // Return sandbox fallback redirect for testing
-      return `${redirectUrl}?orderId=${params.orderId}&provider=MOMO&resultCode=0`;
-    } catch (err: any) {
-      this.logger.warn(`MoMo API error (${err.message}). Using local redirect fallback for demo environment.`);
-      return `${redirectUrl}?orderId=${params.orderId}&provider=MOMO&resultCode=0`;
+      const { data } = await axios.post<{ resultCode: number; payUrl?: string }>(endpoint, {
+        partnerCode, requestId, amount, orderId, orderInfo, redirectUrl: redirectUrl.toString(),
+        ipnUrl, lang: 'vi', requestType, autoCapture: true, extraData, signature,
+      }, { timeout: 30_000 });
+      if (data?.resultCode === 0 && data.payUrl && new URL(data.payUrl).protocol === 'https:') return data.payUrl;
+      this.logger.warn(`MoMo không cấp liên kết thanh toán. Mã phản hồi: ${data?.resultCode ?? 'unknown'}`);
+    } catch (error) {
+      this.logger.warn(`Yêu cầu MoMo thất bại: ${axios.isAxiosError(error) ? error.code : 'invalid-response'}`);
     }
+    throw new BadGatewayException('MoMo chưa tạo được liên kết thanh toán. Vui lòng thử lại');
   }
 
-  verifyIpnSignature(body: any): boolean {
-    const accessKey = this.configService.get<string>('MOMO_ACCESS_KEY', 'MOMO_ACCESS_KEY_DEMO');
-    const secretKey = this.configService.get<string>('MOMO_SECRET_KEY', 'MOMO_SECRET_KEY_DEMO');
+  verifyIpnSignature(body: Record<string, unknown>): boolean {
+    const credentials = this.getCredentials();
+    if (!credentials || !body || body.partnerCode !== credentials.partnerCode || (typeof body.orderId !== 'string' || !isUUID(body.orderId) || body.orderId !== body.requestId) ||
+        typeof body.signature !== 'string' || !/^[a-fA-F0-9]{64}$/.test(body.signature) ||
+        !ipnFields.every((key) => typeof body[key] === 'string' || typeof body[key] === 'number') ||
+        !/^\d+$/.test(String(body.resultCode))) return false;
+    const source = [`accessKey=${credentials.accessKey}`, ...ipnFields.map((key) => `${key}=${body[key]}`)].join('&');
+    const expected = createHmac('sha256', credentials.secretKey).update(source).digest();
+    return timingSafeEqual(expected, Buffer.from(body.signature, 'hex'));
+  }
 
-    const rawSignature = `accessKey=${accessKey}&amount=${body.amount}&extraData=${body.extraData}&message=${body.message}&orderId=${body.orderId}&orderInfo=${body.orderInfo}&orderType=${body.orderType}&partnerCode=${body.partnerCode}&payType=${body.payType}&requestId=${body.requestId}&responseTime=${body.responseTime}&resultCode=${body.resultCode}&transId=${body.transId}`;
-
-    const signature = crypto.createHmac('sha256', secretKey).update(rawSignature).digest('hex');
-    return signature === body.signature;
+  private getCredentials() {
+    const partnerCode = this.configService.get<string>('MOMO_PARTNER_CODE');
+    const accessKey = this.configService.get<string>('MOMO_ACCESS_KEY');
+    const secretKey = this.configService.get<string>('MOMO_SECRET_KEY');
+    if (!partnerCode || !accessKey || !secretKey || [partnerCode, accessKey, secretKey].some((key) => key.includes('_DEMO'))) return null;
+    return { partnerCode, accessKey, secretKey };
   }
 }

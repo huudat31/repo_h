@@ -1,221 +1,109 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import {
-  CheckCircle2,
-  PackageCheck,
-  Mail,
-  ArrowRight,
-  ShieldCheck,
-  Truck,
-  AlertCircle,
-  RotateCcw,
-  Receipt,
-  MapPin,
-  CreditCard,
-} from 'lucide-react';
-import { fetchApi } from '@/lib/api';
+import { buttonClass } from '@/components/AddressFields';
+import OrderSummary from '@/components/buyer/OrderSummary';
+import { ApiError, fetchApi } from '@/lib/api';
 import { formatPrice } from '@/lib/formatters';
+import type { BuyerOrder } from '@/lib/orders';
+import { fetchWithSession, getToken } from '@/lib/session';
 
-interface OrderDetail {
-  id: string;
-  orderCode: string;
-  recipientName: string;
-  recipientPhone: string;
-  shippingAddress: {
-    provinceName?: string;
-    districtName?: string;
-    wardName?: string;
-    detailAddress?: string;
-  };
-  totalAmount: number;
-  shippingFee: number;
-  addonAmount: number;
-  discountAmount: number;
-  finalAmount: number;
-  status: string;
-  paymentStatus: string;
-  paymentProvider: string;
-  shippingCarrier?: string;
-  items: Array<{
-    id: string;
-    productName: string;
-    price: number;
-    quantity: number;
-  }>;
-  createdAt: string;
-}
+type BankDetails = { bankName: string; accountNumber: string; accountName: string };
+const lookupLink = '/tra-cuu-don-hang';
 
-function SuccessContent() {
-  const searchParams = useSearchParams();
-  const orderCode = searchParams.get('orderCode');
-  const orderId = searchParams.get('orderId');
-  const statusParam = searchParams.get('status') || 'success';
-  const isFailed = statusParam === 'failed';
-
-  const [order, setOrder] = useState<OrderDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+function Confirmation() {
+  const code = useSearchParams().get('orderCode') ?? '';
+  const [order, setOrder] = useState<BuyerOrder>();
+  const [phone, setPhone] = useState('');
+  const [bank, setBank] = useState<BankDetails>();
+  const [error, setError] = useState('');
+  const [paymentError, setPaymentError] = useState('');
+  const [paying, setPaying] = useState(false);
+  const [bankLoading, setBankLoading] = useState(false);
+  const [retries, setRetries] = useState(0);
 
   useEffect(() => {
-    const codeToFetch = orderCode || orderId;
-    if (codeToFetch) {
-      fetchApi<OrderDetail>(`/orders/${codeToFetch}`)
-        .then((data) => {
-          if (data && data.orderCode) {
-            setOrder(data);
-          }
-        })
-        .catch(() => {})
-        .finally(() => setLoading(false));
-    } else {
-      setLoading(false);
+    if (!code) return;
+    let cancelled = false;
+    const savedPhone = sessionStorage.getItem(`techstore_order_phone:${code}`) ?? '';
+    setPhone(savedPhone);
+    if (!getToken() && !savedPhone) {
+      setError('Hãy nhập mã đơn và số điện thoại trên trang tra cứu.');
+      return;
     }
-  }, [orderCode, orderId]);
+    setError('');
+    setPaymentError('');
+    const params = savedPhone ? `?phone=${encodeURIComponent(savedPhone)}` : '';
+    fetchWithSession<BuyerOrder>(`/orders/${encodeURIComponent(code)}${params}`)
+      .then((result) => {
+        if (cancelled) return;
+        setOrder(result);
+        if (result.paymentProvider === 'BANK_TRANSFER' && result.paymentStatus !== 'SUCCESS' && result.status !== 'CANCELLED') {
+          setBankLoading(true);
+          fetchApi<BankDetails>('/payments/bank-details')
+            .then((details) => { if (!cancelled) setBank(details); })
+            .catch(() => { if (!cancelled) setPaymentError('Chưa tải được thông tin chuyển khoản. Vui lòng tải lại.'); })
+            .finally(() => { if (!cancelled) setBankLoading(false); });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof ApiError ? err.message : 'Không tải được thông tin đơn hàng. Vui lòng thử lại.');
+      });
+    return () => { cancelled = true; };
+  }, [code, retries]);
 
-  const displayCode = order?.orderCode || orderCode || 'ORD-TECHSTORE';
+  async function pay() {
+    if (!order || paying) return;
+    setPaying(true);
+    setPaymentError('');
+    try {
+      const { paymentUrl } = await fetchWithSession<{ paymentUrl: string }>('/payments/create-url', {
+        method: 'POST',
+        body: JSON.stringify({ orderId: order.id, provider: order.paymentProvider, phone: phone || undefined }),
+      });
+      const url = new URL(paymentUrl);
+      if (url.protocol !== 'https:') throw new Error();
+      window.location.assign(url.href);
+    } catch (err) {
+      setPaymentError(err instanceof ApiError ? err.message : 'Không thể mở cổng thanh toán. Vui lòng thử lại.');
+    } finally {
+      setPaying(false);
+    }
+  }
 
+  const pending = order && order.paymentStatus !== 'SUCCESS' && order.paymentStatus !== 'REFUNDED' && order.status !== 'CANCELLED';
   return (
-    <div className="container mx-auto px-4 py-12 max-w-2xl">
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-6 sm:p-10 shadow-sm space-y-6">
-        {/* Status Icon & Header */}
-        <div className="text-center space-y-2">
-          {isFailed ? (
-            <div className="w-16 h-16 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto">
-              <AlertCircle className="w-10 h-10" />
-            </div>
-          ) : (
-            <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
-              <CheckCircle2 className="w-10 h-10" />
-            </div>
-          )}
-
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-            {isFailed ? 'Giao Dịch Chưa Hoàn Tất' : 'Đặt Hàng & Tiếp Nhận Thành Công!'}
-          </h1>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            {isFailed
-              ? 'Giao dịch thanh toán trực tuyến bị gián đoạn hoặc hủy bởi người dùng. Đơn hàng vẫn được lưu lại để bạn có thể tiếp tục xử lý.'
-              : 'Cảm ơn bạn đã lựa chọn thiết bị công nghệ chính hãng tại TechStore VN. Hệ thống đã tiếp nhận và đang tiến hành xử lý đóng gói.'}
-          </p>
-        </div>
-
-        {/* Live Order Summary Card */}
-        <div className="bg-slate-50 rounded-xl p-5 border border-slate-200/80 space-y-3.5 text-xs text-slate-700">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-            <span className="text-slate-500 font-medium">Mã đơn hàng:</span>
-            <span className="font-extrabold text-blue-600 font-mono text-sm tracking-wider">
-              {displayCode}
-            </span>
+    <div className="mx-auto max-w-2xl px-4 py-9 sm:py-14">
+      <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-5 sm:p-8">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{order ? 'Thông tin đơn hàng' : 'Xác nhận đơn hàng'}</h1>
+        {!code ? <p className="text-sm text-slate-700">Thiếu mã đơn để xem thông tin.</p> : error ? <p role="alert" className="text-sm text-red-700">{error}</p> : !order && <p role="status" className="text-sm text-slate-600">Đang xác thực đơn hàng…</p>}
+        {order && <OrderSummary order={order} />}
+        {pending && order.paymentProvider === 'BANK_TRANSFER' && bank && (
+          <div className="space-y-2 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
+            <h2 className="font-semibold text-slate-900">Thông tin chuyển khoản</h2>
+            <p>{bank.bankName} · {bank.accountName} · <span className="font-mono">{bank.accountNumber}</span></p>
+            <p>Số tiền <strong>{formatPrice(order.finalAmount)}</strong></p>
+            <p>Nội dung <strong className="font-mono">{order.orderCode}</strong></p>
+            <p className="text-slate-600">Trạng thái sẽ cập nhật sau khi cửa hàng đối soát.</p>
           </div>
-
-          {order && (
-            <>
-              {/* Recipient info */}
-              <div className="flex items-start justify-between gap-4">
-                <span className="text-slate-500 font-medium shrink-0">Người nhận hàng:</span>
-                <span className="font-semibold text-slate-900 text-right">
-                  {order.recipientName} ({order.recipientPhone})
-                </span>
-              </div>
-
-              {/* Delivery Address */}
-              {order.shippingAddress && (
-                <div className="flex items-start justify-between gap-4">
-                  <span className="text-slate-500 font-medium shrink-0">Địa chỉ giao:</span>
-                  <span className="text-slate-800 text-right max-w-xs">
-                    {order.shippingAddress.detailAddress}, {order.shippingAddress.wardName},{' '}
-                    {order.shippingAddress.districtName}, {order.shippingAddress.provinceName}
-                  </span>
-                </div>
-              )}
-
-              {/* Items Summary */}
-              {order.items && order.items.length > 0 && (
-                <div className="pt-2 border-t border-slate-200/60">
-                  <span className="text-slate-500 font-medium block mb-1.5">Sản phẩm ({order.items.length}):</span>
-                  <div className="space-y-1">
-                    {order.items.map((item) => (
-                      <div key={item.id} className="flex justify-between items-center text-slate-800">
-                        <span className="truncate max-w-[280px]">
-                          {item.quantity}x {item.productName}
-                        </span>
-                        <span className="font-semibold shrink-0">{formatPrice(item.price * item.quantity)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Final Amount */}
-              <div className="pt-2.5 border-t border-slate-200 flex justify-between items-baseline">
-                <span className="font-bold text-slate-900 text-sm">Tổng thanh toán:</span>
-                <span className="font-black text-slate-900 text-base text-red-600">
-                  {formatPrice(order.finalAmount)}
-                </span>
-              </div>
-            </>
-          )}
-
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-slate-500 font-medium">Hình thức thanh toán:</span>
-            <span className="font-bold text-slate-900 uppercase">
-              {order?.paymentProvider || 'COD (Tiền mặt)'}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span className="text-slate-500 font-medium">Kênh vận chuyển:</span>
-            <span className="font-semibold text-slate-900">
-              {order?.shippingCarrier || 'GHN'} Express (1 - 2 ngày làm việc)
-            </span>
-          </div>
+        )}
+        {bankLoading && <p role="status" className="text-sm text-slate-600">Đang tải thông tin chuyển khoản…</p>}
+        {pending && ['MOMO', 'VNPAY'].includes(order.paymentProvider) && (
+          <button className={buttonClass} disabled={paying} onClick={pay}>{paying ? 'Đang kết nối…' : 'Tiếp tục thanh toán'}</button>
+        )}
+        {paymentError && <p role="alert" className="text-sm text-red-700">{paymentError}</p>}
+        <div className="flex flex-wrap items-center gap-4 border-t border-slate-200 pt-4 text-sm">
+          <Link href={code ? `${lookupLink}?orderCode=${encodeURIComponent(code)}` : lookupLink} className="font-semibold text-blue-700 hover:underline">Tra cứu đơn hàng</Link>
+          <Link href="/products" className="font-semibold text-blue-700 hover:underline">Tiếp tục mua sắm</Link>
+          {code && <button onClick={() => setRetries(retries + 1)} className="text-slate-700 underline">Cập nhật trạng thái</button>}
         </div>
-
-        {/* Email & Warranty Notice */}
-        <div className="flex items-center gap-2.5 p-3.5 bg-blue-50/70 border border-blue-200/60 rounded-xl text-xs text-blue-900">
-          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>
-            Hồ sơ <strong>bảo hành điện tử</strong> đã được tự động kích hoạt theo số điện thoại của bạn.
-          </span>
-        </div>
-
-        {/* Actions */}
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-          <Link
-            href={`/tra-cuu-don-hang?orderCode=${encodeURIComponent(displayCode)}`}
-            className="w-full sm:w-auto px-5 py-2.5 bg-slate-900 hover:bg-blue-600 text-white font-bold text-xs rounded-lg flex items-center justify-center gap-2 shadow-sm transition"
-          >
-            <Truck className="w-4 h-4" />
-            <span>Theo Dõi Tiến Độ Giao Hàng</span>
-          </Link>
-
-          <Link
-            href="/don-hang-cua-toi"
-            className="w-full sm:w-auto px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-lg flex items-center justify-center gap-2 transition"
-          >
-            <PackageCheck className="w-4 h-4" />
-            <span>Đơn Hàng Của Tôi</span>
-          </Link>
-
-          <Link
-            href="/products"
-            className="w-full sm:w-auto px-5 py-2.5 border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-lg flex items-center justify-center gap-2 transition"
-          >
-            <span>Tiếp tục mua sắm</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-      </div>
+      </section>
     </div>
   );
 }
 
 export default function CheckoutSuccessPage() {
-  return (
-    <React.Suspense fallback={<div className="text-center py-20 text-slate-500 text-xs">Đang tải thông tin đơn hàng...</div>}>
-      <SuccessContent />
-    </React.Suspense>
-  );
+  return <Suspense fallback={<p role="status" className="p-10 text-center">Đang tải đơn hàng…</p>}><Confirmation /></Suspense>;
 }

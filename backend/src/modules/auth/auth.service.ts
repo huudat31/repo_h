@@ -1,184 +1,116 @@
-import { Injectable, UnauthorizedException, BadRequestException, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { RegisterDto } from './dto/register.dto';
-import { LoginDto } from './dto/login.dto';
-import { UpdateProfileDto } from './dto/update-profile.dto';
-import { ChangePasswordDto } from './dto/change-password.dto';
+import { PrismaService } from '../prisma/prisma.service';
+import { ChangePasswordDto, LoginDto, RegisterDto, SaveAddressDto } from './auth.dto';
 
 @Injectable()
 export class AuthService {
-  constructor(
-    private prisma: PrismaService,
-    private jwtService: JwtService,
-  ) {}
+  constructor(private prisma: PrismaService, private jwtService: JwtService) {}
 
-  async register(dto: RegisterDto) {
-    const existing = await this.prisma.user.findUnique({
-      where: { email: dto.email.toLowerCase().trim() },
-    });
+  async register(data: RegisterDto) {
+    this.checkPasswordLength(data.password);
+    const existing = await this.prisma.user.findFirst({ where: { email: { equals: data.email, mode: 'insensitive' } } });
+    if (existing) throw new ConflictException('Email đã được đăng ký');
+    const hashedPassword = await bcrypt.hash(data.password, 12);
 
-    if (existing) {
-      throw new BadRequestException('Email đã được đăng ký trong hệ thống');
-    }
-
-    const hashedPassword = await bcrypt.hash(dto.password, 10);
-
-    const user = await this.prisma.user.create({
-      data: {
-        email: dto.email.toLowerCase().trim(),
-        password: hashedPassword,
-        fullName: dto.fullName.trim(),
-        phone: dto.phone?.trim() || null,
-      },
-    });
-
-    const tokens = await this.generateTokens(user);
-    await this.updateRefreshToken(user.id, tokens.refreshToken);
-
-    const { password, refreshToken: _, ...userWithoutSensitive } = user;
-    return {
-      user: userWithoutSensitive,
-      ...tokens,
-    };
-  }
-
-  async login(dto: LoginDto) {
-    const user = await this.prisma.user.findUnique({
-      where: { email: dto.email.toLowerCase().trim() },
-    });
-
-    if (!user) {
-      throw new UnauthorizedException('Email hoặc mật khẩu không chính xác');
-    }
-
-    const isMatch = await bcrypt.compare(dto.password, user.password);
-    if (!isMatch) {
-      throw new UnauthorizedException('Email hoặc mật khẩu không chính xác');
-    }
-
-    const tokens = await this.generateTokens(user);
-    await this.updateRefreshToken(user.id, tokens.refreshToken);
-
-    const { password, refreshToken: _, ...userWithoutSensitive } = user;
-    return {
-      user: userWithoutSensitive,
-      ...tokens,
-    };
-  }
-
-  async refreshToken(refreshToken: string) {
     try {
-      const payload = this.jwtService.verify(refreshToken);
-      const user = await this.prisma.user.findUnique({
-        where: { id: payload.sub },
+      const user = await this.prisma.user.create({
+        data: { email: data.email, password: hashedPassword, fullName: data.fullName, phone: data.phone },
       });
-
-      if (!user || !user.refreshToken) {
-        throw new UnauthorizedException('Refresh token không hợp lệ hoặc đã hết hạn');
+      return this.session(user);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('Email đã được đăng ký');
       }
-
-      const isRefreshTokenMatching = await bcrypt.compare(refreshToken, user.refreshToken);
-      if (!isRefreshTokenMatching) {
-        throw new UnauthorizedException('Refresh token không hợp lệ');
-      }
-
-      const tokens = await this.generateTokens(user);
-      await this.updateRefreshToken(user.id, tokens.refreshToken);
-
-      return tokens;
-    } catch {
-      throw new UnauthorizedException('Refresh token không hợp lệ hoặc đã hết hạn');
+      throw error;
     }
   }
 
-  async logout(userId: string) {
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { refreshToken: null },
-    });
-    return { success: true, message: 'Đăng xuất thành công' };
-  }
-
-  async getProfile(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        addresses: {
-          orderBy: { isDefault: 'desc' },
-        },
-      },
-    });
-
-    if (!user) {
-      throw new NotFoundException('Không tìm thấy thông tin tài khoản');
+  async login(data: LoginDto) {
+    this.checkPasswordLength(data.password);
+    const user = await this.prisma.user.findUnique({ where: { email: data.email } })
+      ?? await this.prisma.user.findFirst({ where: { email: { equals: data.email, mode: 'insensitive' } } });
+    if (!user?.isActive || !(await bcrypt.compare(data.password, user.password))) {
+      throw new UnauthorizedException('Email hoặc mật khẩu không chính xác');
     }
-
-    const { password, refreshToken, ...userWithoutSensitive } = user;
-    return userWithoutSensitive;
-  }
-
-  async updateProfile(userId: string, dto: UpdateProfileDto) {
-    const user = await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        ...(dto.fullName ? { fullName: dto.fullName.trim() } : {}),
-        ...(dto.phone ? { phone: dto.phone.trim() } : {}),
-      },
-    });
-
-    const { password, refreshToken, ...userWithoutSensitive } = user;
-    return userWithoutSensitive;
+    return this.session(user);
   }
 
   async changePassword(userId: string, dto: ChangePasswordDto) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-    });
-
-    if (!user) {
-      throw new NotFoundException('Không tìm thấy tài khoản');
-    }
-
-    const isMatch = await bcrypt.compare(dto.oldPassword, user.password);
-    if (!isMatch) {
+    this.checkPasswordLength(dto.currentPassword);
+    this.checkPasswordLength(dto.newPassword);
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user || !(await bcrypt.compare(dto.currentPassword, user.password))) {
       throw new BadRequestException('Mật khẩu hiện tại không chính xác');
     }
-
-    const hashedPassword = await bcrypt.hash(dto.newPassword, 10);
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { password: hashedPassword },
+    if (dto.currentPassword === dto.newPassword) {
+      throw new BadRequestException('Chọn mật khẩu mới khác mật khẩu hiện tại');
+    }
+    const password = await bcrypt.hash(dto.newPassword, 12);
+    const changed = await this.prisma.user.updateMany({
+      where: { id: userId, tokenVersion: user.tokenVersion, isActive: true },
+      data: { password, tokenVersion: { increment: 1 } },
     });
-
-    return { success: true, message: 'Đổi mật khẩu thành công' };
+    if (changed.count === 0) throw new ConflictException('Tài khoản đã thay đổi. Vui lòng đăng nhập lại');
+    return { success: true };
   }
 
-  private async updateRefreshToken(userId: string, refreshToken: string) {
-    const hashed = await bcrypt.hash(refreshToken, 10);
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { refreshToken: hashed },
+  listAddresses(userId: string) {
+    return this.prisma.address.findMany({
+      where: { userId },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
     });
   }
 
-  private async generateTokens(user: any) {
-    const payload = {
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-    };
+  saveAddress(userId: string, dto: SaveAddressDto, id?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${userId} FOR UPDATE`;
+      const current = id ? await tx.address.findFirst({ where: { id, userId } }) : null;
+      if (id && !current) throw new NotFoundException('Không tìm thấy địa chỉ');
 
-    const [accessToken, refreshToken] = await Promise.all([
-      this.jwtService.signAsync(payload, { expiresIn: '1d' }),
-      this.jwtService.signAsync(payload, { expiresIn: '7d' }),
-    ]);
+      const existingDefault = await tx.address.findFirst({ where: { userId, isDefault: true } });
+      const isDefault = Boolean(dto.isDefault || current?.isDefault || !existingDefault);
+      if (isDefault) {
+        await tx.address.updateMany({ where: { userId, isDefault: true }, data: { isDefault: false } });
+      }
+      const data = {
+        ...dto,
+        provinceId: dto.provinceId ?? 0,
+        districtId: dto.districtId ?? 0,
+        districtName: dto.districtName ?? '',
+        wardCode: dto.wardCode ?? '',
+        isDefault,
+      };
+      if (current) return tx.address.update({ where: { id: current.id }, data });
+      return tx.address.create({ data: { ...data, userId } });
+    });
+  }
 
-    return {
-      accessToken,
-      refreshToken,
-      token: accessToken, // Tương thích ngược với frontend cũ nếu có
-    };
+  deleteAddress(userId: string, id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${userId} FOR UPDATE`;
+      const address = await tx.address.findFirst({ where: { id, userId } });
+      if (!address) throw new NotFoundException('Không tìm thấy địa chỉ');
+      await tx.address.delete({ where: { id } });
+      if (address.isDefault) {
+        const next = await tx.address.findFirst({ where: { userId }, orderBy: { createdAt: 'asc' } });
+        if (next) await tx.address.update({ where: { id: next.id }, data: { isDefault: true } });
+      }
+      return { success: true };
+    });
+  }
+
+  private checkPasswordLength(password: string) {
+    if (Buffer.byteLength(password, 'utf8') > 72) {
+      throw new BadRequestException('Mật khẩu vượt quá độ dài cho phép');
+    }
+  }
+
+  private session(user: User) {
+    const token = this.jwtService.sign({ sub: user.id, ver: user.tokenVersion });
+    const { id, email, fullName, phone, role } = user;
+    return { user: { id, email, fullName, phone, role }, token };
   }
 }

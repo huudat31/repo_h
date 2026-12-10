@@ -66,8 +66,8 @@ ecommerce-system/
 
 ## 3. HƯỚNG DẪN KHỞI CHẠY HỆ THỐNG
 
-### Cách 1: Khởi chạy bằng Docker Compose (Khuyên dùng - 1 câu lệnh)
-Toàn bộ hạ tầng bao gồm PostgreSQL, Redis, Elasticsearch, NestJS backend và Next.js frontend sẽ tự động khởi động:
+### Cách 1: Khởi chạy bằng Docker Compose
+Tạo `.env` từ `.env.example` và điền `POSTGRES_PASSWORD` cùng `JWT_SECRET` theo README trước khi chạy.
 
 ```bash
 docker compose up -d --build
@@ -90,6 +90,8 @@ npm --prefix frontend install
 ```
 
 #### 2. Khởi tạo Cơ sở dữ liệu PostgreSQL & Seed dữ liệu mẫu
+Điền `DATABASE_URL` và `JWT_SECRET` sau khi sao chép tệp mẫu, rồi chạy migration và seed.
+
 ```bash
 cp .env.example backend/.env
 npm --prefix backend run prisma:migrate

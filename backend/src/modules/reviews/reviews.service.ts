@@ -1,10 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { OrderStatus, Prisma, ReturnStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface CreateReviewDto {
   productId: string;
-  userId?: string;
-  authorName: string;
   rating: number;
   comment: string;
   images?: string[];
@@ -12,48 +11,76 @@ export interface CreateReviewDto {
 
 @Injectable()
 export class ReviewsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  async findByProduct(productId: string, hasImagesOnly?: boolean) {
-    const where: any = { productId };
-    if (hasImagesOnly) {
-      where.images = { isEmpty: false };
-    }
-
+  async findByProduct(productId: string, hasImagesOnly: boolean) {
     const reviews = await this.prisma.productReview.findMany({
-      where,
+      where: { productId, ...(hasImagesOnly && { images: { isEmpty: false } }) },
+      select: {
+        id: true, authorName: true, rating: true, comment: true, images: true,
+        isVerified: true, staffReply: true, staffReplyAt: true, createdAt: true,
+      },
       orderBy: { createdAt: 'desc' },
     });
-
     const total = reviews.length;
-    const avgRating = total > 0 ? (reviews.reduce((sum, r) => sum + r.rating, 0) / total).toFixed(1) : '5.0';
-
-    return {
-      reviews,
-      total,
-      avgRating: Number(avgRating),
-    };
+    const avgRating = total ? Number((reviews.reduce((sum, row) => sum + row.rating, 0) / total).toFixed(1)) : 0;
+    return { reviews, total, avgRating };
   }
 
-  async create(dto: CreateReviewDto) {
-    const product = await this.prisma.product.findUnique({
-      where: { id: dto.productId },
-    });
-
-    if (!product) {
-      throw new NotFoundException('Sản phẩm không tồn tại');
+  async create(userId: string, dto: CreateReviewDto) {
+    const comment = typeof dto.comment === 'string' ? dto.comment.trim() : '';
+    if (typeof dto.productId !== 'string' || !Number.isInteger(dto.rating) || dto.rating < 1 || dto.rating > 5 ||
+        comment.length < 3 || comment.length > 2000) {
+      throw new BadRequestException('Chọn từ 1 đến 5 sao và nhập nhận xét từ 3 đến 2.000 ký tự');
+    }
+    const images = dto.images ?? [];
+    if (!Array.isArray(images) || images.length > 4 || images.some((url) =>
+      typeof url !== 'string' || url.length > 500 || !/^https:\/\//i.test(url))) {
+      throw new BadRequestException('Chỉ chấp nhận tối đa 4 đường dẫn ảnh HTTPS');
     }
 
-    return this.prisma.productReview.create({
-      data: {
-        productId: dto.productId,
-        userId: dto.userId,
-        authorName: dto.authorName,
-        rating: Math.min(5, Math.max(1, dto.rating)),
-        comment: dto.comment,
-        images: dto.images || [],
-        isVerified: true,
-      },
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const purchase = await tx.orderItem.findFirst({
+          where: {
+            productId: dto.productId,
+            order: { userId, status: OrderStatus.COMPLETED, NOT: { returnRequest: { is: { status: ReturnStatus.APPROVED } } } },
+          },
+          select: { id: true },
+        });
+        if (!purchase) throw new ForbiddenException('Bạn chỉ có thể đánh giá sản phẩm đã nhận');
+        const author = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { fullName: true } });
+        const prior = await tx.productReview.findFirst({ where: { productId: dto.productId, userId }, select: { id: true } });
+        const data = { rating: dto.rating, comment, images, authorName: author.fullName, isVerified: true };
+        return prior
+          ? tx.productReview.update({ where: { id: prior.id }, data })
+          : tx.productReview.create({ data: { ...data, productId: dto.productId, userId } });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+        throw new ConflictException('Đánh giá vừa được cập nhật. Vui lòng thử lại.');
+      }
+      throw error;
+    }
+  }
+
+  staffList() {
+    return this.prisma.productReview.findMany({
+      include: { product: { select: { name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
     });
+  }
+
+  async reply(id: string, message: unknown) {
+    if (typeof message !== 'string' || !message.trim() || message.length > 2000) {
+      throw new BadRequestException('Nhập phản hồi từ 1 đến 2.000 ký tự');
+    }
+    const result = await this.prisma.productReview.updateMany({
+      where: { id },
+      data: { staffReply: message.trim(), staffReplyAt: new Date() },
+    });
+    if (!result.count) throw new NotFoundException('Không tìm thấy đánh giá');
+    return { saved: true };
   }
 }

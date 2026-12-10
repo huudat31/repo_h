@@ -1,5 +1,7 @@
-import { redirect } from 'next/navigation';
+import OperationsPortal from '../portal/OperationsPortal';
+
+export const metadata = { title: 'Quản trị cửa hàng | TechStore' };
 
 export default function AdminPage() {
-  redirect('/portal');
+  return <OperationsPortal adminOnly />;
 }

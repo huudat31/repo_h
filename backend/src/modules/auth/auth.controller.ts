@@ -1,52 +1,56 @@
-import { Controller, Post, Body, Get, Put, UseGuards, Request } from '@nestjs/common';
-import { AuthService } from './auth.service';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
-import { RegisterDto } from './dto/register.dto';
-import { LoginDto } from './dto/login.dto';
-import { RefreshTokenDto } from './dto/refresh-token.dto';
-import { UpdateProfileDto } from './dto/update-profile.dto';
-import { ChangePasswordDto } from './dto/change-password.dto';
+import { ChangePasswordDto, LoginDto, RegisterDto, SaveAddressDto } from './auth.dto';
+import { SessionRequest } from './auth.guards';
+import { AuthService } from './auth.service';
 
 @Controller('auth')
 export class AuthController {
   constructor(private authService: AuthService) {}
 
   @Post('register')
-  async register(@Body() dto: RegisterDto) {
-    return this.authService.register(dto);
+  register(@Body() body: RegisterDto) {
+    return this.authService.register(body);
   }
 
   @Post('login')
-  async login(@Body() dto: LoginDto) {
-    return this.authService.login(dto);
-  }
-
-  @Post('refresh')
-  async refreshToken(@Body() dto: RefreshTokenDto) {
-    return this.authService.refreshToken(dto.refreshToken);
-  }
-
-  @UseGuards(AuthGuard('jwt'))
-  @Post('logout')
-  async logout(@Request() req: any) {
-    return this.authService.logout(req.user.id);
+  login(@Body() body: LoginDto) {
+    return this.authService.login(body);
   }
 
   @UseGuards(AuthGuard('jwt'))
   @Get('profile')
-  async getProfile(@Request() req: any) {
-    return this.authService.getProfile(req.user.id);
+  getProfile(@Req() req: SessionRequest) {
+    return req.user;
   }
 
   @UseGuards(AuthGuard('jwt'))
-  @Put('profile')
-  async updateProfile(@Request() req: any, @Body() dto: UpdateProfileDto) {
-    return this.authService.updateProfile(req.user.id, dto);
+  @Post('change-password')
+  changePassword(@Req() req: SessionRequest, @Body() body: ChangePasswordDto) {
+    return this.authService.changePassword(req.user!.id, body);
   }
 
   @UseGuards(AuthGuard('jwt'))
-  @Put('change-password')
-  async changePassword(@Request() req: any, @Body() dto: ChangePasswordDto) {
-    return this.authService.changePassword(req.user.id, dto);
+  @Get('addresses')
+  addresses(@Req() req: SessionRequest) {
+    return this.authService.listAddresses(req.user!.id);
+  }
+
+  @UseGuards(AuthGuard('jwt'))
+  @Post('addresses')
+  addAddress(@Req() req: SessionRequest, @Body() body: SaveAddressDto) {
+    return this.authService.saveAddress(req.user!.id, body);
+  }
+
+  @UseGuards(AuthGuard('jwt'))
+  @Patch('addresses/:id')
+  updateAddress(@Req() req: SessionRequest, @Param('id') id: string, @Body() body: SaveAddressDto) {
+    return this.authService.saveAddress(req.user!.id, body, id);
+  }
+
+  @UseGuards(AuthGuard('jwt'))
+  @Delete('addresses/:id')
+  deleteAddress(@Req() req: SessionRequest, @Param('id') id: string) {
+    return this.authService.deleteAddress(req.user!.id, id);
   }
 }

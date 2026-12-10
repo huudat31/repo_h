@@ -9,7 +9,7 @@ export class BrandsService {
     return this.prisma.brand.findMany({
       include: {
         _count: {
-          select: { products: true },
+          select: { products: { where: { isPublished: true } } },
         },
       },
       orderBy: { name: 'asc' },
@@ -19,7 +19,7 @@ export class BrandsService {
   async findBySlug(slug: string) {
     return this.prisma.brand.findUnique({
       where: { slug },
-      include: { products: true },
+      include: { products: { where: { isPublished: true } } },
     });
   }
 }

@@ -1,59 +1,83 @@
-import { Controller, Post, Get, Param, Body, Patch, Query, UseGuards, Request } from '@nestjs/common';
-import { OrdersService } from './orders.service';
-import { CreateOrderDto } from './dto/create-order.dto';
-import { OrderStatus, Role } from '@prisma/client';
+import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
-import { RolesGuard } from '../auth/roles.guard';
-import { Roles } from '../auth/roles.decorator';
+import { OptionalJwtGuard, SessionRequest, StaffGuard } from '../auth/auth.guards';
+import {
+  CreateOrderDto, PaymentReferenceDto, RequestOrderDecisionDto, ReturnDecisionDto, StaffOrdersQuery, UpdateOrderStatusDto,
+} from './orders.dto';
+import { OrdersService } from './orders.service';
 
 @Controller('orders')
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
-  @UseGuards(AuthGuard('jwt'))
+  @Post('quote')
+  quote(@Body() dto: CreateOrderDto) {
+    return this.ordersService.quote(dto);
+  }
+
+  @UseGuards(OptionalJwtGuard)
   @Post()
-  async create(@Request() req: any, @Body() dto: CreateOrderDto) {
-    return this.ordersService.createOrder(req.user.id, dto);
+  create(@Body() dto: CreateOrderDto, @Req() req: SessionRequest, @Headers('idempotency-key') key?: string) {
+    return this.ordersService.createOrder(dto, req.user, key);
   }
 
-  @UseGuards(AuthGuard('jwt'), RolesGuard)
-  @Roles(Role.ADMIN)
+  @UseGuards(StaffGuard)
   @Get()
-  async findAll(@Query('status') status?: OrderStatus, @Query('search') search?: string) {
-    return this.ordersService.findAllOrders(status, search);
+  list(@Query() query: StaffOrdersQuery) {
+    return this.ordersService.list(query);
   }
 
   @UseGuards(AuthGuard('jwt'))
-  @Get('my-orders')
-  async findMyOrders(@Request() req: any) {
-    return this.ordersService.findByUser(req.user.id);
-  }
-
-  @Get(':code')
-  async findByCode(@Param('code') code: string) {
-    return this.ordersService.findByCode(code);
+  @Get('mine')
+  mine(@Req() req: SessionRequest) {
+    return this.ordersService.findByUser(req.user!.id);
   }
 
   @UseGuards(AuthGuard('jwt'))
   @Get('user/:userId')
-  async findByUser(@Request() req: any, @Param('userId') userId: string) {
-    if (req.user.role !== Role.ADMIN && req.user.id !== userId) {
-      return this.ordersService.findByUser(req.user.id);
-    }
-    return this.ordersService.findByUser(userId);
+  findByUser(@Param('userId', ParseUUIDPipe) userId: string, @Req() req: SessionRequest) {
+    return this.ordersService.findByUser(userId, req.user);
   }
 
-  @UseGuards(AuthGuard('jwt'), RolesGuard)
-  @Roles(Role.ADMIN)
+  @UseGuards(OptionalJwtGuard)
+  @Get(':code')
+  findByCode(@Param('code') code: string, @Query('phone') phone: string, @Req() req: SessionRequest) {
+    return this.ordersService.findByCode(code, phone, req.user);
+  }
+
+  @UseGuards(StaffGuard)
   @Patch(':id/status')
-  async updateStatus(@Param('id') id: string, @Body('status') status: OrderStatus) {
-    return this.ordersService.updateStatus(id, status);
+  updateStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateOrderStatusDto, @Req() req: SessionRequest) {
+    return this.ordersService.updateStatus(id, dto.status, req.user!.id, dto.note);
   }
 
-  @UseGuards(AuthGuard('jwt'), RolesGuard)
-  @Roles(Role.ADMIN)
-  @Patch(':id/assign-staff')
-  async assignStaff(@Param('id') id: string, @Body('staff') staff: string) {
-    return this.ordersService.assignStaff(id, staff);
+  @UseGuards(AuthGuard('jwt'))
+  @Post(':id/cancel')
+  cancel(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RequestOrderDecisionDto, @Req() req: SessionRequest) {
+    return this.ordersService.cancel(id, req.user!.id, dto.reason);
+  }
+
+  @UseGuards(AuthGuard('jwt'))
+  @Post(':id/return')
+  createReturn(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RequestOrderDecisionDto, @Req() req: SessionRequest) {
+    return this.ordersService.requestReturn(id, req.user!.id, dto.reason);
+  }
+
+  @UseGuards(StaffGuard)
+  @Patch(':id/return')
+  decideReturn(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ReturnDecisionDto, @Req() req: SessionRequest) {
+    return this.ordersService.decideReturn(id, req.user!.id, dto);
+  }
+
+  @UseGuards(StaffGuard)
+  @Post(':id/confirm-payment')
+  confirmPayment(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PaymentReferenceDto, @Req() req: SessionRequest) {
+    return this.ordersService.confirmPayment(id, req.user!.id, dto.reference);
+  }
+
+  @UseGuards(StaffGuard)
+  @Post(':id/confirm-refund')
+  confirmRefund(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PaymentReferenceDto, @Req() req: SessionRequest) {
+    return this.ordersService.confirmRefund(id, req.user!.id, dto.reference);
   }
 }

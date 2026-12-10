@@ -15,8 +15,9 @@ import { WarrantyModule } from './modules/warranty/warranty.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { ShippingModule } from './modules/shipping/shipping.module';
-import { AddressesModule } from './modules/addresses/addresses.module';
-import { AdminModule } from './modules/admin/admin.module';
+
+import { OperationsModule } from './modules/operations/operations.module';
+import { FavoritesModule } from './modules/favorites/favorites.module';
 
 @Module({
   imports: [
@@ -39,8 +40,8 @@ import { AdminModule } from './modules/admin/admin.module';
     OrdersModule,
     PaymentsModule,
     ShippingModule,
-    AddressesModule,
-    AdminModule,
+    OperationsModule,
+    FavoritesModule,
   ],
 })
 export class AppModule {}

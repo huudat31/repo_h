@@ -1,9 +1,12 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { OrderStatus, PaymentProvider, PaymentStatus, Prisma } from '@prisma/client';
+import { isUUID } from 'class-validator';
+import { SessionUser } from '../auth/auth.guards';
+import { normalizePhone } from '../orders/orders.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { VnpayService } from './vnpay.service';
 import { MomoService } from './momo.service';
-import { PaymentProvider, PaymentStatus, OrderStatus } from '@prisma/client';
-import { MailService } from '../notifications/mail.service';
+import { VnpayService } from './vnpay.service';
 
 @Injectable()
 export class PaymentsService {
@@ -11,185 +14,105 @@ export class PaymentsService {
     private prisma: PrismaService,
     private vnpayService: VnpayService,
     private momoService: MomoService,
-    private mailService: MailService,
+    private config: ConfigService,
   ) {}
 
-  async createPaymentUrl(orderId: string, provider: PaymentProvider, ipAddr = '127.0.0.1') {
-    const order = await this.prisma.order.findUnique({
-      where: { id: orderId },
-      include: { user: true, items: true },
-    });
-
-    if (!order) {
-      throw new NotFoundException('Đơn hàng không tồn tại');
+  bankDetails() {
+    const bankName = this.config.get<string>('BANK_TRANSFER_BANK_NAME');
+    const accountNumber = this.config.get<string>('BANK_TRANSFER_ACCOUNT_NUMBER');
+    const accountName = this.config.get<string>('BANK_TRANSFER_ACCOUNT_NAME');
+    if (!bankName || !accountNumber || !accountName) {
+      throw new ServiceUnavailableException('Kênh chuyển khoản chưa sẵn sàng');
     }
+    return { bankName, accountNumber, accountName };
+  }
 
-    let paymentUrl = '';
+  async createPaymentUrl(orderId: string, provider: PaymentProvider, ipAddr: string, user?: SessionUser, phone?: string) {
+    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    const authorized = order && ((user && order.userId === user.id) || (
+      !order.userId && normalizePhone(phone).length >= 9 && normalizePhone(phone) === normalizePhone(order.recipientPhone)
+    ));
+    if (!authorized) throw new NotFoundException('Không tìm thấy đơn hàng');
+    if (order.paymentProvider !== provider || order.status === OrderStatus.CANCELLED ||
+        order.paymentStatus === PaymentStatus.SUCCESS || order.paymentStatus === PaymentStatus.REFUNDED) {
+      throw new ConflictException('Phương thức hoặc trạng thái đơn không cho phép thanh toán');
+    }
+    if (provider === PaymentProvider.BANK_TRANSFER) return { ...this.bankDetails(), orderId, orderCode: order.orderCode, provider };
     const orderInfo = `Thanh toan don hang ${order.orderCode} tai TechStore`;
-
+    const params = { orderId, orderInfo, orderCode: order.orderCode, amount: order.finalAmount };
+    let paymentUrl: string;
     if (provider === PaymentProvider.VNPAY) {
-      paymentUrl = this.vnpayService.createPaymentUrl({
-        orderId: order.id,
-        amount: order.finalAmount,
-        orderInfo,
-        ipAddr,
-      });
+      paymentUrl = this.vnpayService.createPaymentUrl({ ...params, ipAddr });
     } else if (provider === PaymentProvider.MOMO) {
-      paymentUrl = await this.momoService.createPaymentUrl({
-        orderId: order.id,
-        amount: order.finalAmount,
-        orderInfo,
-      });
-    }
-
-    return {
-      orderId: order.id,
-      orderCode: order.orderCode,
-      provider,
-      paymentUrl,
-    };
-  }
-
-  async handleVnpayReturn(query: Record<string, any>) {
-    const result = this.vnpayService.verifyReturnUrl(query);
-
-    const order = await this.prisma.order.findUnique({
-      where: { id: result.orderId },
-      include: { user: true, items: true },
-    });
-
-    if (!order) return { success: false, message: 'Đơn hàng không tồn tại' };
-
-    if (result.isSuccess) {
-      await this.prisma.order.update({
-        where: { id: order.id },
-        data: {
-          paymentStatus: PaymentStatus.SUCCESS,
-          status: OrderStatus.CONFIRMED,
-        },
-      });
-
-      await this.prisma.paymentTransaction.create({
-        data: {
-          orderId: order.id,
-          provider: PaymentProvider.VNPAY,
-          transactionNo: result.transactionNo,
-          amount: result.amount,
-          status: PaymentStatus.SUCCESS,
-          responseCode: query['vnp_ResponseCode'],
-          payload: query,
-        },
-      });
-
-      // Gửi email xác nhận
-      if (order.user?.email) {
-        await this.mailService.sendOrderConfirmationEmail(order, order.user.email);
-      }
-
-      return { success: true, orderCode: order.orderCode, message: 'Thanh toán thành công' };
-    }
-
-    await this.prisma.paymentTransaction.create({
-      data: {
-        orderId: order.id,
-        provider: PaymentProvider.VNPAY,
-        amount: result.amount,
-        status: PaymentStatus.FAILED,
-        responseCode: query['vnp_ResponseCode'],
-        payload: query,
-      },
-    });
-
-    return { success: false, orderCode: order.orderCode, message: 'Thanh toán thất bại hoặc đã hủy' };
-  }
-
-  async handleVnpayIpn(query: Record<string, any>) {
-    const result = this.vnpayService.verifyReturnUrl(query);
-    if (!result.isValidHash) {
-      return { RspCode: '97', Message: 'Checksum failed' };
-    }
-
-    const order = await this.prisma.order.findUnique({
-      where: { id: result.orderId },
-      include: { user: true, items: true },
-    });
-
-    if (!order) {
-      return { RspCode: '01', Message: 'Order not found' };
-    }
-
-    if (order.paymentStatus === PaymentStatus.SUCCESS) {
-      return { RspCode: '02', Message: 'Order already confirmed' };
-    }
-
-    if (result.isSuccess) {
-      await this.prisma.order.update({
-        where: { id: order.id },
-        data: {
-          paymentStatus: PaymentStatus.SUCCESS,
-          status: OrderStatus.CONFIRMED,
-        },
-      });
-
-      await this.prisma.paymentTransaction.create({
-        data: {
-          orderId: order.id,
-          provider: PaymentProvider.VNPAY,
-          transactionNo: result.transactionNo,
-          amount: result.amount,
-          status: PaymentStatus.SUCCESS,
-          responseCode: query['vnp_ResponseCode'],
-          payload: query,
-        },
-      });
-
-      if (order.user?.email) {
-        await this.mailService.sendOrderConfirmationEmail(order, order.user.email);
-      }
-
-      return { RspCode: '00', Message: 'Confirm Success' };
+      paymentUrl = await this.momoService.createPaymentUrl(params);
     } else {
-      await this.prisma.order.update({
-        where: { id: order.id },
-        data: { paymentStatus: PaymentStatus.FAILED },
-      });
-
-      return { RspCode: '00', Message: 'Confirm Success' };
+      throw new BadRequestException('Phương thức này không có liên kết thanh toán');
     }
+    return { orderId, orderCode: order.orderCode, provider, paymentUrl };
   }
 
-  async handleMomoIpn(body: any) {
-    const isValid = this.momoService.verifyIpnSignature(body);
-    if (!isValid) return { message: 'Invalid signature' };
-
-    const isSuccess = body.resultCode === 0 || body.resultCode === '0';
+  async getVnpayReturn(query: Record<string, unknown>) {
+    const result = this.vnpayService.verifyReturnUrl(query);
+    if (!result.isValidHash || !isUUID(result.orderId)) return null;
     const order = await this.prisma.order.findUnique({
-      where: { id: body.orderId },
+      where: { id: result.orderId }, select: { orderCode: true, paymentProvider: true, finalAmount: true, paymentStatus: true },
     });
+    if (!order || order.paymentProvider !== PaymentProvider.VNPAY || order.finalAmount !== result.amount) return null;
+    return { orderCode: order.orderCode, paymentStatus: order.paymentStatus };
+  }
 
-    if (!order) return { message: 'Order not found' };
+  async handleVnpayIpn(query: Record<string, unknown>) {
+    const result = this.vnpayService.verifyReturnUrl(query);
+    if (!result.isValidHash) return { RspCode: '97', Message: 'Invalid signature' };
+    const accepted = await this.recordGatewayPayment(
+      result.orderId, PaymentProvider.VNPAY, result.amount, result.transactionNo, result.isSuccess,
+      String(query.vnp_ResponseCode ?? ''),
+    );
+    if (accepted === 'missing') return { RspCode: '01', Message: 'Order not found' };
+    if (accepted === 'amount') return { RspCode: '04', Message: 'Invalid amount' };
+    if (accepted === 'recorded') return { RspCode: '02', Message: 'Already confirmed' };
+    return { RspCode: '00', Message: 'Confirmed' };
+  }
 
-    if (isSuccess) {
-      await this.prisma.order.update({
-        where: { id: order.id },
-        data: {
-          paymentStatus: PaymentStatus.SUCCESS,
-          status: OrderStatus.CONFIRMED,
-        },
-      });
-
-      await this.prisma.paymentTransaction.create({
-        data: {
-          orderId: order.id,
-          provider: PaymentProvider.MOMO,
-          transactionNo: body.transId?.toString(),
-          amount: Number(body.amount),
-          status: PaymentStatus.SUCCESS,
-          payload: body,
-        },
-      });
+  async handleMomoIpn(body: Record<string, unknown>) {
+    if (!this.momoService.verifyIpnSignature(body)) throw new BadRequestException('Chữ ký thanh toán không hợp lệ');
+    const code = Number(body.resultCode);
+    if ([1000, 7000, 7002, 9000].includes(code)) {
+      const order = await this.prisma.order.findUnique({ where: { id: String(body.orderId) } });
+      if (!order || order.paymentProvider !== PaymentProvider.MOMO) throw new NotFoundException('Không tìm thấy đơn thanh toán');
+      if (order.finalAmount !== Number(body.amount)) throw new BadRequestException('Dữ liệu thanh toán không khớp');
+      return;
     }
+    const success = code === 0;
+    const outcome = await this.recordGatewayPayment(
+      String(body.orderId), PaymentProvider.MOMO, Number(body.amount),
+      success ? String(body.transId ?? '') : String(body.requestId ?? ''), success, String(body.resultCode),
+    );
+    if (outcome === 'missing') throw new NotFoundException('Không tìm thấy đơn thanh toán');
+    if (outcome === 'amount') throw new BadRequestException('Dữ liệu thanh toán không khớp');
+  }
 
-    return { message: 'IPN Processed' };
+  private async recordGatewayPayment(orderId: string, provider: PaymentProvider, amount: number, transactionNo: string, success: boolean, responseCode: string) {
+    if (!isUUID(orderId)) return 'missing';
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !transactionNo || transactionNo.length > 150) return 'amount';
+    const status = success ? PaymentStatus.SUCCESS : PaymentStatus.FAILED;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          const order = await tx.order.findUnique({ where: { id: orderId } });
+          if (!order || order.paymentProvider !== provider) return 'missing';
+          if (order.finalAmount !== amount) return 'amount';
+          const prior = await tx.paymentTransaction.findFirst({ where: { provider, transactionNo, status } });
+          if (prior) return prior.orderId === orderId ? 'recorded' : 'amount';
+          if (order.paymentStatus === PaymentStatus.SUCCESS || order.paymentStatus === PaymentStatus.REFUNDED) return 'recorded';
+          await tx.paymentTransaction.create({ data: { orderId, provider, transactionNo, amount, status, responseCode } });
+          // A late confirmed capture is visible for manual reconciliation without reopening the order.
+          await tx.order.update({ where: { id: orderId }, data: { paymentStatus: status } });
+          return 'updated';
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034' || attempt >= 2) throw error;
+      }
+    }
   }
 }

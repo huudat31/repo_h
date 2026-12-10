@@ -4,7 +4,8 @@ import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
-import { JwtStrategy } from './jwt.strategy';
+import { getJwtSecret, JwtStrategy } from './jwt.strategy';
+import { OptionalJwtGuard, StaffGuard } from './auth.guards';
 
 @Module({
   imports: [
@@ -12,14 +13,14 @@ import { JwtStrategy } from './jwt.strategy';
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: async (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET', 'super-secret-jwt-key-2026-ecommerce'),
+        secret: getJwtSecret(configService),
         signOptions: { expiresIn: '7d' },
       }),
       inject: [ConfigService],
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
-  exports: [AuthService],
+  providers: [AuthService, JwtStrategy, OptionalJwtGuard, StaffGuard],
+  exports: [AuthService, OptionalJwtGuard, StaffGuard],
 })
 export class AuthModule {}
