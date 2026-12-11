@@ -7,7 +7,7 @@ import { buttonClass } from '@/components/AddressFields';
 import FavoriteButton from '@/components/buyer/FavoriteButton';
 import ProductSpecsTable from '@/components/ProductSpecsTable';
 import type { ProductCardProps } from '@/components/ProductCard';
-import { addToCart, getCart } from '@/lib/cart-store';
+import { addToCart, getCart, MAX_CART_QUANTITY } from '@/lib/cart-store';
 import { formatPrice } from '@/lib/formatters';
 
 export type DetailProduct = ProductCardProps['product'] & {
@@ -16,7 +16,7 @@ export type DetailProduct = ProductCardProps['product'] & {
   shortDescription?: string | null;
   description?: string | null;
   warrantyMonths?: number | null;
-  variants?: { id: string; name: string; sku: string; price: number; stock: number; specs?: Record<string, unknown> | null }[];
+  variants?: { id: string; name: string; sku: string; price: number; stock: number; flashPrice?: number | null; isFlashSaleActive?: boolean; flashAvailable?: number | null; specs?: Record<string, unknown> | null }[];
 };
 
 export default function DetailActions({ product }: { product: DetailProduct }) {
@@ -27,8 +27,10 @@ export default function DetailActions({ product }: { product: DetailProduct }) {
   const [message, setMessage] = useState('');
   const variant = variants.find((item) => item.id === variantId);
   const basePrice = variant?.price ?? product.price;
-  const onSale = product.flashPrice != null && product.flashPrice < basePrice && product.flashSaleEndsAt && new Date(product.flashSaleEndsAt).getTime() > Date.now();
-  const price = onSale ? product.flashPrice! : basePrice;
+  const selected = variant ?? product;
+  const salePrice = selected.flashPrice;
+  const onSale = Boolean(selected.isFlashSaleActive && salePrice != null && salePrice < basePrice && (selected.flashAvailable == null || quantity <= selected.flashAvailable));
+  const price = onSale ? salePrice! : basePrice;
   const comparePrice = onSale ? basePrice : variant ? null : product.originalPrice;
   const stock = variant?.stock ?? product.stock;
   const specs = { ...product.specs, ...variant?.specs };
@@ -36,8 +38,8 @@ export default function DetailActions({ product }: { product: DetailProduct }) {
   function add(checkout: boolean) {
     const id = variant?.id ?? product.id;
     const inCart = getCart().find((item) => item.id === id)?.quantity ?? 0;
-    if (stock <= 0 || quantity + inCart > stock) {
-      setMessage(`Giỏ hàng hiện có ${inCart}. Chỉ còn ${stock} sản phẩm có thể đặt.`);
+    if (stock <= 0 || quantity + inCart > Math.min(stock, MAX_CART_QUANTITY)) {
+      setMessage(`Giỏ hàng hiện có ${inCart}. Tối đa ${Math.min(stock, MAX_CART_QUANTITY)} sản phẩm cho mỗi đơn.`);
       return;
     }
     addToCart({
@@ -89,7 +91,7 @@ export default function DetailActions({ product }: { product: DetailProduct }) {
         <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-white">
           <button className="w-9 px-2 py-1.5 hover:bg-slate-100 disabled:opacity-50" aria-label="Giảm số lượng" disabled={quantity <= 1 || stock === 0} onClick={() => setQuantity(quantity - 1)}>−</button>
           <output id="product-quantity" className="min-w-9 px-2 py-1.5 text-center text-sm font-semibold">{quantity}</output>
-          <button className="w-9 px-2 py-1.5 hover:bg-slate-100 disabled:opacity-50" aria-label="Tăng số lượng" disabled={quantity >= stock} onClick={() => setQuantity(quantity + 1)}>+</button>
+          <button className="w-9 px-2 py-1.5 hover:bg-slate-100 disabled:opacity-50" aria-label="Tăng số lượng" disabled={quantity >= Math.min(stock, MAX_CART_QUANTITY)} onClick={() => setQuantity(quantity + 1)}>+</button>
         </div>
       </div>
       <div className="grid gap-2 sm:grid-cols-2">

@@ -3,7 +3,11 @@
 import Link from 'next/link';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUpRight, Boxes, ClipboardList, LayoutDashboard, LifeBuoy, PackageCheck, Shield, Tag, Users, ChevronRight } from 'lucide-react';
-import { fetchWithSession, getStoredUser, type SessionUser } from '@/lib/session';
+import ConfirmDialog from '@/components/ConfirmDialog';
+import { StoreSkeleton } from '@/components/StoreState';
+import { ApiError } from '@/lib/api';
+import { WARRANTY_REQUEST_STATUS } from '@/lib/orders';
+import { fetchWithSession, getToken, SESSION_EVENT, type SessionUser } from '@/lib/session';
 import { formatPrice } from '@/lib/formatters';
 import styles from './portal.module.css';
 
@@ -11,7 +15,7 @@ type Tab = 'overview' | 'orders' | 'inventory' | 'support' | 'reports' | 'users'
 type Notice = { text: string; error?: boolean };
 type StockRow = { productId: string; variantId?: string; name: string; sku: string; stock: number; threshold: number };
 type Overview = { orders: Record<string, number>; lowStock: StockRow[]; inventory: { products: number; units: number } };
-type Product = { id: string; sku: string; name: string; price: number; stock: number; lowStockThreshold: number; powerWatts?: number | null; description?: string; images: string[]; isPublished: boolean; variants: { id: string; name: string; sku: string; stock: number; price: number }[] };
+type Product = { id: string; sku: string; name: string; price: number; stock: number; lowStockThreshold: number; powerWatts?: number | null; description?: string; model3dUrl?: string | null; images: string[]; isPublished: boolean; variants: { id: string; name: string; sku: string; stock: number; price: number }[] };
 type StockMovement = { id: string; variantId?: string; quantity: number; kind: string; reason?: string; createdAt: string };
 type Order = {
   id: string; orderCode: string; recipientName: string; finalAmount: number; status: string; paymentProvider: string; paymentStatus: string; createdAt: string;
@@ -37,6 +41,14 @@ type Voucher = { id: string; code: string; title: string; discountType: string; 
 type Sale = { id: string; productId: string; product: { name: string; sku: string }; salePrice: number; startsAt: string; endsAt: string; quantityLimit?: number; soldCount: number; isActive: boolean };
 type Action = (path: string, method: 'POST' | 'PATCH', body: Record<string, unknown>) => void;
 
+function confirmation(path: string, method: 'POST' | 'PATCH', data: Record<string, unknown>) {
+  if (data.status === 'CANCELLED') return 'Đơn hàng sẽ bị hủy. Số lượng giữ cho đơn có thể được trả về kho.';
+  if (path.endsWith('/confirm-refund')) return 'Xác nhận khoản hoàn tiền đã được đối soát trước khi cập nhật trạng thái đơn.';
+  if (path === '/operations/inventory/adjust') return 'Số lượng khả dụng trong kho sẽ được cập nhật theo chứng từ vừa nhập.';
+  if (path.startsWith('/operations/users/') && method === 'PATCH') return 'Thay đổi quyền hoặc trạng thái đăng nhập của tài khoản này?';
+  return undefined;
+}
+
 const tabs: { id: Tab; label: string; icon: typeof Boxes; admin?: boolean }[] = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
   { id: 'orders', label: 'Đơn hàng', icon: ClipboardList },
@@ -51,7 +63,7 @@ const labels: Record<string, string> = {
   PENDING: 'Đang chờ', CONFIRMED: 'Đã tiếp nhận', PROCESSING: 'Đóng gói', SHIPPING: 'Đang giao',
   COMPLETED: 'Đã giao', CANCELLED: 'Đã hủy', SUCCESS: 'Đã thu tiền', FAILED: 'Thất bại',
   REFUNDED: 'Đã hoàn tiền', COD: 'COD', BANK_TRANSFER: 'Chuyển khoản', MOMO: 'Ví MoMo', VNPAY: 'VNPAY',
-  OPEN: 'Mới tiếp nhận', IN_PROGRESS: 'Đang xử lý', RESOLVED: 'Đã xử lý', REQUESTED: 'Chờ duyệt',
+  ...WARRANTY_REQUEST_STATUS, REQUESTED: 'Chờ duyệt',
   SALE: 'Giữ tồn cho đơn', RESTOCK: 'Nhập lại', RECEIPT: 'Nhập kho', COUNT: 'Kiểm kê',
   APPROVED: 'Đã duyệt', REJECTED: 'Từ chối', CUSTOMER: 'Khách hàng', STAFF: 'Nhân viên', ADMIN: 'Quản trị viên',
 };
@@ -108,17 +120,40 @@ export default function OperationsPortal({ adminOnly = false }: { adminOnly?: bo
   const [notice, setNotice] = useState<Notice>();
   const [saving, setSaving] = useState(false);
   const refresh = () => setRevision((count) => count + 1);
+  const [authRevision, setAuthRevision] = useState(0);
+  const [authError, setAuthError] = useState(false);
+  const [pending, setPending] = useState<{ path: string; method: 'POST' | 'PATCH'; body: Record<string, unknown>; description: string }>();
   useEffect(() => {
-    if (!getStoredUser()) { setUser(null); return; }
-    let active = true;
-    fetchWithSession<SessionUser>('/auth/profile').then(
-      (profile) => { if (active) setUser(profile); },
-      () => { if (active) setUser(null); },
-    );
-    return () => { active = false; };
-  }, []);
+    const controller = new AbortController();
+    setAuthError(false);
+    if (!getToken()) setUser(null);
+    else {
+      setUser(undefined);
+      fetchWithSession<SessionUser>('/auth/profile', { signal: controller.signal }).then(
+        (profile) => { if (!controller.signal.aborted) setUser(profile); },
+        (error: unknown) => {
+          if (controller.signal.aborted) return;
+          setAuthError(!(error instanceof ApiError && error.status === 401));
+          setUser(null);
+        },
+      );
+    }
+    const expired = () => {
+      if (!getToken()) {
+        controller.abort();
+        setUser(null);
+      }
+    };
+    window.addEventListener(SESSION_EVENT, expired);
+    window.addEventListener('storage', expired);
+    return () => {
+      window.removeEventListener(SESSION_EVENT, expired);
+      window.removeEventListener('storage', expired);
+      controller.abort();
+    };
+  }, [authRevision]);
 
-  const save: Action = (path, method, data) => {
+  const execute: Action = (path, method, data) => {
     if (saving) return;
     setSaving(true);
     setNotice(undefined);
@@ -128,9 +163,19 @@ export default function OperationsPortal({ adminOnly = false }: { adminOnly?: bo
     }).catch((error: unknown) => setNotice({ error: true, text: toError(error) })).finally(() => setSaving(false));
   };
 
-  if (user === undefined) return <div className={styles.gate} role="status">Đang kiểm tra quyền truy cập…</div>;
+  const save: Action = (path, method, body) => {
+    const description = confirmation(path, method, body);
+    if (description) setPending({ path, method, body, description });
+    else execute(path, method, body);
+  };
+
+  const next = adminOnly ? '/admin' : '/portal';
+  if (user === undefined) return <StoreSkeleton label="Đang kiểm tra quyền truy cập…" />;
+  if (authError) {
+    return <div className={styles.gate}><h1>Chưa thể xác thực quyền truy cập</h1><p role="alert">Vui lòng kiểm tra kết nối và thử lại.</p><button type="button" className={styles.primary} onClick={() => setAuthRevision((value) => value + 1)}>Thử lại</button></div>;
+  }
   if (!user || user.role === 'CUSTOMER' || (adminOnly && user.role !== 'ADMIN')) {
-    return <div className={styles.gate}><Shield size={28} /><h1>Khu vực vận hành</h1><p>Đăng nhập bằng tài khoản được cấp quyền để tiếp tục.</p><Link href="/tai-khoan" className={styles.primary}>Đến trang tài khoản <ArrowUpRight size={16} /></Link></div>;
+    return <div className={styles.gate}><Shield size={28} aria-hidden="true" /><h1>Khu vực vận hành</h1><p>Đăng nhập bằng tài khoản được cấp quyền để tiếp tục.</p><Link href={`/tai-khoan?next=${next}`} className={styles.primary}>Đến trang tài khoản <ArrowUpRight size={16} aria-hidden="true" /></Link></div>;
   }
 
   return (
@@ -154,6 +199,12 @@ export default function OperationsPortal({ adminOnly = false }: { adminOnly?: bo
           }</p></div>
           <button type="button" className={styles.secondary} onClick={refresh}>Làm mới</button>
         </header>
+        {pending && <ConfirmDialog
+          title="Xác nhận thay đổi"
+          description={pending.description}
+          onCancel={() => setPending(undefined)}
+          onConfirm={() => { execute(pending.path, pending.method, pending.body); setPending(undefined); }}
+        />}
         {notice && <div className={notice.error ? styles.error : styles.success} role={notice.error ? 'alert' : 'status'}>{notice.text}</div>}
         <fieldset className={styles.screen} disabled={saving} aria-busy={saving}>
           {tab === 'overview' && <OverviewView revision={revision} retry={refresh} />}
@@ -190,11 +241,22 @@ function Metric({ title, value, detail }: { title: string; value: string | numbe
   return <div className={styles.metric}><span>{title}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</div>;
 }
 
+function SearchList({ label, onChange }: { label: string; onChange: (value: string) => void }) {
+  return <form role="search" className={styles.inlineForm} onSubmit={(event) => {
+    onChange(value(formValues(event), 'search'));
+  }}>
+    <Field label={label}><input type="search" name="search" maxLength={150} /></Field>
+    <button className={styles.secondary}>Tìm</button>
+  </form>;
+}
+
 function OrdersView({ revision, save }: { revision: number; save: Action }) {
   const [filter, setFilter] = useState('');
+  const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const result = useResource<Paged<Order>>('/operations/orders?' + new URLSearchParams({ page: String(page), ...(filter ? { status: filter } : {}) }), revision);
+  const result = useResource<Paged<Order>>('/operations/orders?' + new URLSearchParams({ page: String(page), ...(filter ? { status: filter } : {}), ...(search ? { search } : {}) }), revision);
   return <>
+    <SearchList label="Tìm mã đơn hoặc tên khách" onChange={(query) => { setSearch(query); setPage(1); }} />
     <div className={styles.toolbar}><Field label="Trạng thái đơn"><select value={filter} onChange={(event) => { setFilter(event.target.value); setPage(1); }}>
       <option value="">Tất cả</option>{['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPING', 'COMPLETED', 'CANCELLED'].map((id) => <option key={id} value={id}>{status(id)}</option>)}
     </select></Field></div>
@@ -279,11 +341,109 @@ function Pagination({ page, total, limit, onChange }: { page: number; total: num
   </div> : null;
 }
 
+function CreateProduct({ revision, save }: { revision: number; save: Action }) {
+  const [open, setOpen] = useState(false);
+  return <details className={styles.record} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary><strong>Thêm sản phẩm mới</strong></summary>
+    {open && <NewProductForm revision={revision} save={save} />}
+  </details>;
+}
+
+function NewProductForm({ revision, save }: { revision: number; save: Action }) {
+  const categories = useResource<{ id: string; name: string }[]>('/categories', revision);
+  const brands = useResource<{ id: string; name: string }[]>('/brands', revision);
+  const [variantKeys, setVariantKeys] = useState<number[]>([]);
+  const [nextVariant, setNextVariant] = useState(0);
+  const [validation, setValidation] = useState('');
+  const categoryRows = categories?.data ?? [];
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    const data = formValues(event);
+    const images = value(data, 'images').split('\n').map((item) => item.trim()).filter(Boolean);
+    if (images.length > 12) {
+      setValidation('Có thể thêm tối đa 12 ảnh cho mỗi sản phẩm.');
+      return;
+    }
+    const sku = value(data, 'sku');
+    const variants = variantKeys.map((key) => ({
+      name: value(data, 'variantName' + key),
+      sku: value(data, 'variantSku' + key),
+      price: Number(data.get('variantPrice' + key)),
+      stock: Number(data.get('variantStock' + key) || 0),
+    }));
+    const skus = [sku, ...variants.map((variant) => variant.sku)].map((entry) => entry.toUpperCase());
+    if (new Set(skus).size !== skus.length) {
+      setValidation('Mỗi sản phẩm và phiên bản cần có SKU riêng.');
+      return;
+    }
+    setValidation('');
+    save('/operations/products', 'POST', {
+      name: value(data, 'name'),
+      slug: value(data, 'slug'),
+      sku,
+      categoryId: value(data, 'categoryId'),
+      brandId: value(data, 'brandId') || undefined,
+      price: Number(data.get('price')),
+      stock: variants.length ? 0 : Number(data.get('stock') || 0),
+      warrantyMonths: value(data, 'warrantyMonths') ? Number(data.get('warrantyMonths')) : undefined,
+      powerWatts: value(data, 'powerWatts') ? Number(data.get('powerWatts')) : undefined,
+      description: value(data, 'description'),
+      model3dUrl: value(data, 'model3dUrl') || undefined,
+      isPublished: data.has('isPublished'),
+      images,
+      ...(variants.length ? { variants } : {}),
+    });
+  }
+
+  return <form className={`${styles.details} ${styles.form}`} onSubmit={submit}>
+    <Field label="Tên sản phẩm"><input name="name" required maxLength={180} /></Field>
+    <Field label="Đường dẫn"><input name="slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={100} placeholder="noi-chien-5-lit" required /></Field>
+    <Field label="SKU"><input name="sku" pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]{0,63}" maxLength={64} required /></Field>
+    <Field label="Danh mục"><select name="categoryId" required>
+      <option value="">Chọn danh mục</option>
+      {categoryRows.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+    </select></Field>
+    <Field label="Thương hiệu"><select name="brandId">
+      <option value="">Chưa chọn</option>
+      {brands?.data?.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
+    </select></Field>
+    {categories?.error && <p role="alert" className={styles.error}>Chưa tải được danh mục. Chọn Làm mới để thử lại.</p>}
+    {brands?.error && <p role="status" className={styles.feedback}>Chưa tải được thương hiệu.</p>}
+    <Field label="Giá bán (₫)"><input name="price" type="number" min={1} max={10000000000} required /></Field>
+    {!variantKeys.length && <Field label="Tồn kho ban đầu"><input name="stock" type="number" min={0} max={1000000} defaultValue={0} /></Field>}
+    <Field label="Bảo hành (tháng)"><input name="warrantyMonths" type="number" min={0} max={120} /></Field>
+    <Field label="Công suất (W)"><input name="powerWatts" type="number" min={1} max={100000} /></Field>
+    <Field label="Mô tả"><textarea name="description" maxLength={5000} /></Field>
+    <Field label="Link ảnh, mỗi dòng một ảnh"><textarea name="images" /></Field>
+    <Field label="Link mô hình 3D (.glb hoặc .gltf)"><input name="model3dUrl" maxLength={2048} /></Field>
+    <fieldset className={styles.variants}>
+      <legend>Phiên bản sản phẩm</legend>
+      {variantKeys.map((key) => (
+        <div key={key} className={styles.inlineForm}>
+          <Field label="Tên phiên bản"><input name={`variantName${key}`} required maxLength={120} /></Field>
+          <Field label="SKU phiên bản"><input name={`variantSku${key}`} required maxLength={64} pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]{0,63}" /></Field>
+          <Field label="Giá phiên bản (₫)"><input name={`variantPrice${key}`} type="number" min={1} max={10000000000} required /></Field>
+          <Field label="Tồn kho phiên bản"><input name={`variantStock${key}`} type="number" min={0} max={1000000} defaultValue={0} /></Field>
+          <button type="button" className={styles.secondary} onClick={() => setVariantKeys(variantKeys.filter((item) => item !== key))}>Bỏ phiên bản</button>
+        </div>
+      ))}
+      <button type="button" className={styles.secondary} disabled={variantKeys.length >= 40} onClick={() => { setVariantKeys([...variantKeys, nextVariant]); setNextVariant(nextVariant + 1); }}>Thêm phiên bản</button>
+    </fieldset>
+    <label className={styles.check}><input name="isPublished" type="checkbox" /> Hiển thị trên cửa hàng</label>
+    {validation && <p role="alert" className={styles.error}>{validation}</p>}
+    <button className={styles.primary} disabled={!categoryRows.length}>Tạo sản phẩm</button>
+  </form>;
+}
+
 function InventoryView({ revision, save }: { revision: number; save: Action }) {
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<string>();
-  const result = useResource<Paged<Product>>('/operations/inventory?page=' + page, revision);
-  return <Result result={result}>{({ items, total, limit }) => <>
+  const [search, setSearch] = useState('');
+  const result = useResource<Paged<Product>>('/operations/inventory?' + new URLSearchParams({ page: String(page), ...(search ? { search } : {}) }), revision);
+  return <>
+  <CreateProduct revision={revision} save={save} />
+  <SearchList label="Tìm tên hoặc SKU" onChange={(query) => { setSearch(query); setPage(1); }} />
+  <Result result={result}>{({ items, total, limit }) => <>
     {!items.length && <Empty>Chưa có sản phẩm trong kho.</Empty>}
     {items.map((product) => <details key={product.id} className={styles.record} open={open === product.id} onToggle={(event) => {
       const expanded = event.currentTarget.open;
@@ -296,7 +456,7 @@ function InventoryView({ revision, save }: { revision: number; save: Action }) {
           save('/operations/products/' + product.id, 'PATCH', {
             name: value(data, 'name'), description: value(data, 'description'), price: Number(data.get('price')),
             lowStockThreshold: Number(data.get('threshold')), powerWatts: value(data, 'powerWatts') ? Number(data.get('powerWatts')) : null, images: value(data, 'images').split('\n').map((item) => item.trim()).filter(Boolean),
-            isPublished: data.has('isPublished'),
+            isPublished: data.has('isPublished'), model3dUrl: value(data, 'model3dUrl') || null,
           });
         }}>
           <h3>Thông tin sản phẩm</h3>
@@ -306,6 +466,7 @@ function InventoryView({ revision, save }: { revision: number; save: Action }) {
           <Field label="Công suất (W)"><input name="powerWatts" type="number" min="1" step="1" max="100000" defaultValue={product.powerWatts ?? undefined} /></Field>
           <Field label="Mô tả"><textarea name="description" maxLength={5000} defaultValue={product.description ?? ''} /></Field>
           <Field label="Link ảnh, mỗi dòng một ảnh"><textarea name="images" defaultValue={product.images.join('\n')} /></Field>
+          <Field label="Link mô hình 3D (.glb hoặc .gltf)"><input name="model3dUrl" defaultValue={product.model3dUrl ?? ''} maxLength={2048} /></Field>
           <label className={styles.check}><input name="isPublished" type="checkbox" defaultChecked={product.isPublished} /> Hiển thị trên cửa hàng</label>
           <button className={styles.primary}>Lưu sản phẩm</button>
         </form>
@@ -340,7 +501,7 @@ function InventoryView({ revision, save }: { revision: number; save: Action }) {
       </div>
     </details>)}
     <Pagination page={page} total={total} limit={limit} onChange={setPage} />
-  </>}</Result>;
+  </>}</Result></>;
 }
 
 function StockHistory({ product, revision }: { product: Product; revision: number }) {
@@ -442,7 +603,8 @@ function RevenueChart({ series }: { series: Reports['series'] }) {
 
 function UsersView({ revision, save }: { revision: number; save: Action }) {
   const [page, setPage] = useState(1);
-  const result = useResource<Paged<StaffUser>>('/operations/users?page=' + page, revision);
+  const [search, setSearch] = useState('');
+  const result = useResource<Paged<StaffUser>>('/operations/users?' + new URLSearchParams({ page: String(page), ...(search ? { search } : {}) }), revision);
   return <>
     <article className={styles.panel}><h2>Tạo tài khoản</h2>
       <form className={styles.inlineForm} onSubmit={(event) => {
@@ -456,6 +618,7 @@ function UsersView({ revision, save }: { revision: number; save: Action }) {
         <button className={styles.primary}>Tạo tài khoản</button>
       </form>
     </article>
+    <SearchList label="Tìm tài khoản" onChange={(query) => { setSearch(query); setPage(1); }} />
     <Result result={result}>{({ items, total, limit }) => <>
       {!items.length && <Empty>Chưa có tài khoản.</Empty>}
       {items.map((user) => <details key={user.id} className={styles.record}>

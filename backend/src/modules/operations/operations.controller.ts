@@ -22,6 +22,7 @@ import {
   InventoryAdjustment,
   ListQuery,
   OrdersQuery,
+  ProductCreate,
   ProductUpdate,
   VariantPriceUpdate,
   ReportsQuery,
@@ -69,6 +70,11 @@ export class OperationsController {
     @Body() data: ProductUpdate,
   ) {
     return this.operations.updateProduct(id, data);
+  }
+
+  @Post('products')
+  createProduct(@Req() { user }: SessionRequest, @Body() data: ProductCreate) {
+    return this.operations.createProduct(data, user.id);
   }
 
   @Get('products/:id/stock-history')

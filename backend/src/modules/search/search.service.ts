@@ -1,9 +1,9 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client } from '@elastic/elasticsearch';
 
 @Injectable()
-export class SearchService implements OnModuleInit {
+export class SearchService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SearchService.name);
   private esClient: Client | null = null;
   private isAvailable = false;
@@ -11,19 +11,26 @@ export class SearchService implements OnModuleInit {
 
   constructor(private configService: ConfigService) {}
 
-  async onModuleInit() {
-    const node = this.configService.get<string>('ELASTICSEARCH_NODE', 'http://localhost:9200');
+  onModuleInit() {
+    const node = this.configService.get<string>('ELASTICSEARCH_NODE');
+    if (node) void this.connect(node);
+  }
 
+  async onModuleDestroy() {
+    await this.esClient?.close();
+  }
+
+  private async connect(node: string) {
     try {
-      this.esClient = new Client({ node });
+      this.esClient = new Client({ node, requestTimeout: 2500, maxRetries: 0 });
       const ping = await this.esClient.ping();
       if (ping) {
         this.isAvailable = true;
-        this.logger.log(`🔎 Connected to Elasticsearch at ${node}`);
+        this.logger.log('Đã kết nối Elasticsearch.');
         await this.createIndexIfNotExists();
       }
-    } catch (err: any) {
-      this.logger.warn(`Elasticsearch not reachable: ${err.message}. Search will fallback to SQL/Prisma.`);
+    } catch {
+      this.logger.warn('Elasticsearch chưa sẵn sàng.');
     }
   }
 
@@ -50,8 +57,8 @@ export class SearchService implements OnModuleInit {
         });
         this.logger.log(`Created index ${this.INDEX_NAME}`);
       }
-    } catch (err: any) {
-      this.logger.error(`Error creating ES index: ${err.message}`);
+    } catch {
+      this.logger.warn('Không tạo được chỉ mục Elasticsearch.');
     }
   }
 
@@ -71,8 +78,8 @@ export class SearchService implements OnModuleInit {
           specs: product.specs || {},
         },
       });
-    } catch (err: any) {
-      this.logger.error(`Failed to index product ${product.id}: ${err.message}`);
+    } catch {
+      this.logger.warn('Không lập được chỉ mục sản phẩm.');
     }
   }
 
@@ -83,8 +90,8 @@ export class SearchService implements OnModuleInit {
         index: this.INDEX_NAME,
         id: productId,
       });
-    } catch (err: any) {
-      this.logger.error(`Failed to delete product ${productId} from ES: ${err.message}`);
+    } catch {
+      this.logger.warn('Không xóa được sản phẩm khỏi chỉ mục.');
     }
   }
 
@@ -123,8 +130,8 @@ export class SearchService implements OnModuleInit {
       });
 
       return response.hits.hits.map((hit: any) => hit._source.id);
-    } catch (err: any) {
-      this.logger.warn(`Elasticsearch query error: ${err.message}`);
+    } catch {
+      this.logger.warn('Không tìm kiếm được qua Elasticsearch.');
       return null;
     }
   }

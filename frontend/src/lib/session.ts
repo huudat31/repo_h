@@ -1,4 +1,4 @@
-import { fetchApi } from './api';
+import { ApiError, fetchApi } from './api';
 
 export type SessionUser = {
   id: string;
@@ -45,5 +45,8 @@ export function fetchWithSession<T>(endpoint: string, options: RequestInit = {})
   const headers = new Headers(options.headers);
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  return fetchApi<T>(endpoint, { ...options, headers });
+  return fetchApi<T>(endpoint, { ...options, headers }).catch((error: unknown) => {
+    if (token && error instanceof ApiError && error.status === 401 && getToken() === token) clearSession();
+    throw error;
+  });
 }

@@ -22,15 +22,32 @@ export class MomoService {
 
   constructor(private configService: ConfigService) {}
 
+  isConfigured() {
+    if (!this.getCredentials()) return false;
+    try {
+      const endpoint = new URL(this.configService.get('MOMO_ENDPOINT') || 'https://test-payment.momo.vn/v2/gateway/api/create');
+      const redirect = new URL(this.configService.get('MOMO_REDIRECT_URL') || '');
+      const ipn = new URL(this.configService.get('MOMO_IPN_URL') || '');
+      return endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password &&
+        /^https?:$/.test(redirect.protocol) && !redirect.username && !redirect.password &&
+        (this.configService.get('NODE_ENV') !== 'production' || redirect.protocol === 'https:') &&
+        ipn.protocol === 'https:' && !ipn.username && !ipn.password;
+    } catch {
+      return false;
+    }
+  }
+
   async createPaymentUrl(params: CreateMomoParams): Promise<string> {
     const credentials = this.getCredentials();
     const redirect = this.configService.get<string>('MOMO_REDIRECT_URL');
     const ipnUrl = this.configService.get<string>('MOMO_IPN_URL');
-    if (!credentials || !redirect || !ipnUrl) throw new ServiceUnavailableException('Ví điện tử chưa được cấu hình');
+    if (!credentials || !redirect || !ipnUrl || !this.isConfigured()) {
+      throw new ServiceUnavailableException('Ví điện tử chưa được cấu hình');
+    }
     const { partnerCode, accessKey, secretKey } = credentials;
     const redirectUrl = new URL(redirect);
     redirectUrl.searchParams.set('orderCode', params.orderCode);
-    const endpoint = this.configService.get<string>('MOMO_ENDPOINT', 'https://test-payment.momo.vn/v2/gateway/api/create');
+    const endpoint = this.configService.get<string>('MOMO_ENDPOINT') || 'https://test-payment.momo.vn/v2/gateway/api/create';
     const { orderId, orderInfo, amount } = params;
     const requestId = orderId;
     const requestType = 'captureWallet';
@@ -41,9 +58,10 @@ export class MomoService {
       const { data } = await axios.post<{ resultCode: number; payUrl?: string }>(endpoint, {
         partnerCode, requestId, amount, orderId, orderInfo, redirectUrl: redirectUrl.toString(),
         ipnUrl, lang: 'vi', requestType, autoCapture: true, extraData, signature,
-      }, { timeout: 30_000 });
+      }, { timeout: 30_000, maxRedirects: 0 });
       if (data?.resultCode === 0 && data.payUrl && new URL(data.payUrl).protocol === 'https:') return data.payUrl;
-      this.logger.warn(`MoMo không cấp liên kết thanh toán. Mã phản hồi: ${data?.resultCode ?? 'unknown'}`);
+      const code = Number.isInteger(data?.resultCode) ? data.resultCode : 'unknown';
+      this.logger.warn(`MoMo không cấp liên kết thanh toán. Mã phản hồi: ${code}`);
     } catch (error) {
       this.logger.warn(`Yêu cầu MoMo thất bại: ${axios.isAxiosError(error) ? error.code : 'invalid-response'}`);
     }

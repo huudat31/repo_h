@@ -1,289 +1,155 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { getCompareList, removeFromCompare, clearCompare, CompareProduct } from '@/lib/compare-store';
-import { formatPrice } from '@/lib/formatters';
-import { addToCart } from '@/lib/cart-store';
+import { ArrowLeft, ImageOff, Scale, X } from 'lucide-react';
+import { buttonClass } from '@/components/AddressFields';
 import { fetchApi } from '@/lib/api';
-import { Scale, Trash2, ShoppingCart, Check, ArrowLeft, Filter, Layers } from 'lucide-react';
+import { addToCart, getCart, MAX_CART_QUANTITY } from '@/lib/cart-store';
+import { clearCompare, getCompareList, removeFromCompare, type CompareProduct } from '@/lib/compare-store';
+import { formatPrice } from '@/lib/formatters';
+import { SPEC_LABELS } from '@/components/ProductSpecsTable';
 
-const SPEC_TITLES: Record<string, string> = {
-  thuong_hieu: 'Thương hiệu',
-  xuat_xu: 'Xuất xứ',
-  inverter: 'Công nghệ tiết kiệm điện (Inverter)',
-  cong_suat: 'Công suất tiêu thụ',
-  cong_suat_lam_lanh: 'Công suất làm lạnh (HP / BTU)',
-  dung_tich: 'Dung tích sử dụng',
-  khoi_luong_giat: 'Khối lượng giặt / sấy',
-  cong_nghe_chien: 'Công nghệ nấu / chiên',
-  nhiet_do: 'Mức nhiệt độ điều chỉnh',
-  hen_gio: 'Hẹn giờ nấu',
-  dong_co: 'Loại động cơ',
-  toc_do_vat: 'Tốc độ vắt tối đa',
-  kich_thuoc: 'Kích thước & Trọng lượng',
-  tinh_nang_dac_biet: 'Tính năng nổi bật',
-  thoi_gian_bao_hanh: 'Thời gian bảo hành chính hãng',
-  man_hinh: 'Màn hình hiển thị',
-  cpu: 'Bộ vi xử lý (CPU)',
-  ram: 'Bộ nhớ RAM',
-  bo_nho_trong: 'Bộ nhớ trong (ROM)',
-  o_cung: 'Ổ cứng lưu trữ',
+type LatestProduct = Omit<CompareProduct, 'image'> & {
+  images?: string[];
+  brand?: { name: string };
+  warrantyMonths?: number;
+  flashPrice?: number | null;
+  isFlashSaleActive?: boolean;
+  variants?: { id: string }[];
+  stock?: number;
 };
+type Column = CompareProduct & { warrantyMonths?: number; stock?: number; needsVariant?: boolean };
+
+const formatSpecLabel = (key: string) => SPEC_LABELS[key]?.label ?? key.replace(/_/g, ' ');
+const showValue = (value: unknown) => value == null || value === '' ? '—' : typeof value === 'boolean' ? (value ? 'Có' : 'Không') : String(value);
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default function ComparePage() {
-  const [items, setItems] = useState<CompareProduct[]>([]);
-  const [detailedProducts, setDetailedProducts] = useState<any[]>([]);
-  const [specKeys, setSpecKeys] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [columns, setColumns] = useState<Column[]>([]);
+  const [state, setState] = useState<'loading' | 'ready' | 'cached'>('loading');
   const [onlyDifferences, setOnlyDifferences] = useState(false);
-  const [addedIds, setAddedIds] = useState<Record<string, boolean>>({});
+  const [cartNotice, setCartNotice] = useState('');
 
   useEffect(() => {
-    const list = getCompareList();
-    setItems(list);
-
-    if (list.length >= 2) {
-      loadDetailedCompare(list.map((i) => i.id));
-    } else {
-      setLoading(false);
+    let request: AbortController | undefined;
+    function sync() {
+      request?.abort();
+      const list = getCompareList();
+      const ids = list.map((product) => product.id).filter((id) => uuid.test(id));
+      setColumns(list);
+      if (list.length < 2) {
+        setState('ready');
+        return;
+      }
+      if (ids.length < 2) {
+        setState('cached');
+        return;
+      }
+      const controller = new AbortController();
+      request = controller;
+      setState('loading');
+      fetchApi<{ products: LatestProduct[] }>(`/products/compare?ids=${ids.join(',')}`, { signal: controller.signal })
+        .then(({ products }) => {
+          if (controller.signal.aborted) return;
+          const byId = new Map(products.map((product) => [product.id, product]));
+          setColumns(list.map((product) => {
+            const live = byId.get(product.id);
+            return live ? {
+              ...product, ...live,
+              price: live.isFlashSaleActive && live.flashPrice != null ? live.flashPrice : live.price,
+              image: live.images?.[0] || product.image,
+              brandName: live.brand?.name ?? product.brandName,
+              needsVariant: Boolean(live.variants?.length),
+            } : product;
+          }));
+          setState(products.length < list.length ? 'cached' : 'ready');
+        })
+        .catch(() => { if (!controller.signal.aborted) setState('cached'); });
     }
+    sync();
+    window.addEventListener('compare_updated', sync);
+    return () => { request?.abort(); window.removeEventListener('compare_updated', sync); };
   }, []);
 
-  const loadDetailedCompare = async (ids: string[]) => {
-    try {
-      const res = await fetchApi<any>(`/products/compare?ids=${ids.join(',')}`);
-      if (res && res.products) {
-        setDetailedProducts(res.products);
-        setSpecKeys(res.specKeys || []);
-      }
-    } catch {
-      // Fallback: use client specs
-      setDetailedProducts(items);
-      const keys = new Set<string>();
-      items.forEach((p) => {
-        if (p.specs) Object.keys(p.specs).forEach((k) => keys.add(k));
-      });
-      setSpecKeys(Array.from(keys));
-    } finally {
-      setLoading(false);
+  function add(product: Column) {
+    if (product.needsVariant || product.stock == null) return;
+    const quantity = getCart().find((item) => item.id === product.id)?.quantity ?? 0;
+    if (quantity >= Math.min(product.stock, MAX_CART_QUANTITY)) {
+      setCartNotice('Giỏ hàng đã đạt số lượng có thể đặt.');
+      return;
     }
-  };
-
-  const handleRemove = (id: string) => {
-    removeFromCompare(id);
-    const updated = items.filter((i) => i.id !== id);
-    setItems(updated);
-    setDetailedProducts((prev) => prev.filter((p) => p.id !== id));
-  };
-
-  const handleAddToCart = (product: any) => {
-    addToCart({
-      id: product.id,
-      name: product.name,
-      slug: product.slug,
-      price: product.price,
-      image: product.images?.[0] || product.image || '',
-      specs: product.specs,
-    });
-    setAddedIds((prev) => ({ ...prev, [product.id]: true }));
-    setTimeout(() => {
-      setAddedIds((prev) => ({ ...prev, [product.id]: false }));
-    }, 2000);
-  };
-
-  if (items.length < 2) {
-    return (
-      <div className="container mx-auto px-4 py-20 text-center max-w-lg">
-        <div className="w-20 h-20 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-6">
-          <Scale className="w-10 h-10" />
-        </div>
-        <h1 className="text-2xl font-bold text-gray-900 mb-2">Cần ít nhất 2 sản phẩm để so sánh</h1>
-        <p className="text-gray-500 text-sm mb-6">
-          Hãy quay lại danh sách sản phẩm và bấm nút <strong>&quot;So sánh&quot;</strong> trên các sản phẩm bạn quan tâm (tối đa 4 sản phẩm).
-        </p>
-        <Link
-          href="/products"
-          className="inline-flex items-center gap-2 bg-blue-600 text-white px-6 py-3 rounded-xl font-bold text-sm shadow hover:bg-blue-700 transition"
-        >
-          <ArrowLeft className="w-4 h-4" /> Quay lại chọn sản phẩm
-        </Link>
-      </div>
-    );
+    addToCart({ id: product.id, name: product.name, slug: product.slug, price: product.price, image: product.image });
+    setCartNotice(`Đã thêm ${product.name} vào giỏ.`);
   }
 
-  // Filter spec rows if "onlyDifferences" is checked
-  const visibleSpecKeys = onlyDifferences
-    ? specKeys.filter((key) => {
-        const values = detailedProducts.map((p) => (p.specs ? String(p.specs[key] || '') : ''));
-        const firstVal = values[0];
-        return values.some((v) => v !== firstVal);
-      })
-    : specKeys;
+  const keys = Array.from(new Set(columns.flatMap((product) => Object.keys(product.specs ?? {}))));
+  const visible = onlyDifferences
+    ? keys.filter((key) => columns.some((product) => showValue(product.specs?.[key]) !== showValue(columns[0]?.specs?.[key])))
+    : keys;
 
   return (
-    <div className="container mx-auto px-4 py-8">
-      {/* Header & Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
-        <div>
-          <div className="flex items-center gap-2 text-sm text-blue-600 font-semibold mb-1">
-            <Link href="/products" className="hover:underline flex items-center gap-1">
-              <ArrowLeft className="w-4 h-4" /> Tiếp tục xem sản phẩm
-            </Link>
+    <div className="mx-auto min-h-[25rem] max-w-7xl space-y-6 px-4 py-8 sm:px-6 sm:py-12">
+      <Link href="/products" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-800 hover:underline"><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Chọn sản phẩm</Link>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">So sánh sản phẩm</h1>
+        {columns.length > 0 && <button type="button" onClick={clearCompare} className="min-h-11 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:border-blue-500">Xóa danh sách</button>}
+      </div>
+      {columns.length < 2 ? (
+        <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
+          {state === 'loading' ? <p role="status" className="text-sm text-slate-600">Đang tải sản phẩm đã lưu…</p> : (
+            <>
+              <Scale className="h-7 w-7 text-blue-700" aria-hidden="true" />
+              <h2 className="text-lg font-semibold">Chọn ít nhất 2 sản phẩm để so sánh</h2>
+              <p className="text-sm text-slate-600">Chọn tối đa 4 sản phẩm cùng danh mục để đối chiếu thông số và giá.</p>
+              <Link href="/products" className={buttonClass}>Xem sản phẩm</Link>
+            </>
+          )}
+        </section>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-slate-600">
+            <p>{columns.length} sản phẩm</p>
+            <label className="inline-flex min-h-11 items-center gap-2 font-medium text-slate-700"><input type="checkbox" checked={onlyDifferences} onChange={(event) => setOnlyDifferences(event.target.checked)} /> Chỉ xem thông số khác nhau</label>
           </div>
-          <h1 className="text-2xl md:text-3xl font-bold text-gray-900 flex items-center gap-2">
-            <Scale className="w-7 h-7 text-blue-600" />
-            <span>Ma Trận So Sánh Sản Phẩm ({detailedProducts.length} sản phẩm)</span>
-          </h1>
-        </div>
-
-        {/* Toggle options */}
-        <div className="flex items-center gap-4">
-          <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 px-3 py-2 rounded-xl cursor-pointer hover:bg-gray-50 shadow-sm">
-            <input
-              type="checkbox"
-              checked={onlyDifferences}
-              onChange={(e) => setOnlyDifferences(e.target.checked)}
-              className="rounded text-blue-600 focus:ring-blue-500"
-            />
-            <Filter className="w-3.5 h-3.5 text-blue-600" />
-            <span>Chỉ hiển thị điểm khác biệt</span>
-          </label>
-
-          <button
-            onClick={() => {
-              clearCompare();
-              setItems([]);
-              setDetailedProducts([]);
-            }}
-            className="text-xs font-semibold text-gray-500 hover:text-red-600 flex items-center gap-1 px-3 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 transition"
-          >
-            <Trash2 className="w-3.5 h-3.5" /> Xóa tất cả
-          </button>
-        </div>
-      </div>
-
-      {/* Comparison Matrix Table */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden overflow-x-auto">
-        <table className="w-full text-left border-collapse min-w-[700px]">
-          <thead>
-            <tr className="border-b border-gray-200 bg-gray-50/50">
-              <th className="p-4 w-52 font-semibold text-gray-500 text-xs uppercase tracking-wider sticky left-0 bg-gray-50 z-10">
-                Sản phẩm
-              </th>
-              {detailedProducts.map((p) => {
-                const img = p.images?.[0] || p.image || '';
-                return (
-                  <th key={p.id} className="p-4 min-w-[240px] align-top text-center border-l border-gray-100">
-                    <div className="relative group flex flex-col items-center">
-                      <button
-                        onClick={() => handleRemove(p.id)}
-                        className="absolute -top-1 -right-1 text-gray-400 hover:text-red-600 p-1 rounded-full bg-white shadow-sm border border-gray-100"
-                        title="Xóa khỏi so sánh"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={img} alt={p.name} className="w-28 h-28 object-contain mb-3" />
-
-                      {p.brand && (
-                        <span className="text-[11px] font-bold text-blue-600 uppercase tracking-wider mb-1">
-                          {p.brand.name}
-                        </span>
-                      )}
-
-                      <Link
-                        href={`/products/${p.slug}`}
-                        className="font-bold text-gray-900 text-sm hover:text-blue-600 line-clamp-2 mb-2"
-                      >
-                        {p.name}
-                      </Link>
-
-                      <div className="text-base font-extrabold text-red-600 mb-3">
-                        {formatPrice(p.price)}
+          {cartNotice && <p role="status" className="text-sm text-store-muted">{cartNotice}</p>}
+          {state === 'cached' && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Một số thông tin dùng dữ liệu đã lưu. Mở chi tiết để kiểm tra giá và tồn mới nhất.</p>}
+          <div tabIndex={0} role="region" aria-label="Bảng so sánh sản phẩm, có thể cuộn ngang" className="overflow-auto rounded-2xl border border-slate-200 bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-slate-200">
+                  <th scope="col" className="sticky left-0 z-10 w-[105px] min-w-[105px] bg-slate-50 p-3 text-left align-top sm:min-w-36">Thông tin</th>
+                  {columns.map((product) => (
+                    <th scope="col" key={product.id} className="min-w-[160px] border-l border-slate-200 p-3 text-left align-top sm:min-w-[205px]">
+                      <div className="flex items-start justify-between gap-2">
+                        <Link href={`/products/${product.slug}`} className="grid h-16 w-16 place-items-center rounded-lg bg-slate-50">{product.image ? <img src={product.image} alt={product.name} className="h-full w-full object-contain" /> : <ImageOff aria-label={product.name} className="h-5 w-5 text-slate-400" />}</Link>
+                        <button type="button" aria-label={`Bỏ so sánh ${product.name}`} className="grid h-11 w-11 place-items-center rounded-lg text-slate-600 hover:bg-slate-100" onClick={() => removeFromCompare(product.id)}><X className="h-4 w-4" aria-hidden="true" /></button>
                       </div>
-
-                      <button
-                        onClick={() => handleAddToCart(p)}
-                        className="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow"
-                      >
-                        {addedIds[p.id] ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Đã thêm!</span>
-                          </>
-                        ) : (
-                          <>
-                            <ShoppingCart className="w-3.5 h-3.5" />
-                            <span>Thêm vào giỏ</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-
-          <tbody className="divide-y divide-gray-100 text-sm">
-            {/* Price Row */}
-            <tr className="bg-red-50/20">
-              <td className="p-4 font-bold text-gray-800 sticky left-0 bg-red-50/40 z-10 border-r border-gray-100 text-xs">
-                Giá niêm yết
-              </td>
-              {detailedProducts.map((p) => (
-                <td key={p.id} className="p-4 text-center font-extrabold text-red-600 text-base border-l border-gray-100">
-                  {formatPrice(p.price)}
-                </td>
-              ))}
-            </tr>
-
-            {/* Warranty Row */}
-            <tr>
-              <td className="p-4 font-semibold text-gray-700 sticky left-0 bg-white z-10 border-r border-gray-100 text-xs">
-                Bảo hành chính hãng
-              </td>
-              {detailedProducts.map((p) => (
-                <td key={p.id} className="p-4 text-center text-gray-800 font-medium border-l border-gray-100">
-                  {p.warrantyMonths || 12} tháng
-                </td>
-              ))}
-            </tr>
-
-            {/* Dynamic Technical Specs Rows */}
-            {visibleSpecKeys.map((key) => {
-              const label = SPEC_TITLES[key] || key.replace(/_/g, ' ').toUpperCase();
-              return (
-                <tr key={key} className="hover:bg-gray-50/60 transition">
-                  <td className="p-4 font-semibold text-gray-700 sticky left-0 bg-white z-10 border-r border-gray-100 text-xs">
-                    {label}
-                  </td>
-                  {detailedProducts.map((p) => {
-                    const val = p.specs ? p.specs[key] : null;
-                    return (
-                      <td key={p.id} className="p-4 text-center text-gray-800 border-l border-gray-100 text-xs">
-                        {val ? (
-                          String(val).includes('Inverter') || String(val) === 'Có' ? (
-                            <span className="inline-block bg-green-50 text-green-700 px-2 py-0.5 rounded font-bold">
-                              {String(val)}
-                            </span>
-                          ) : (
-                            String(val)
-                          )
-                        ) : (
-                          <span className="text-gray-300">-</span>
-                        )}
-                      </td>
-                    );
-                  })}
+                      {product.brandName && <p className="mt-2 text-xs text-slate-600">{product.brandName}</p>}
+                      <Link className="mt-1 block text-sm font-semibold text-blue-800 hover:underline" href={`/products/${product.slug}`}>{product.name}</Link>
+                      {product.needsVariant ? <Link href={`/products/${product.slug}`} className="store-button-secondary mt-2">Chọn phiên bản</Link>
+                        : product.stock === 0 ? <p className="mt-2 text-xs text-store-muted">Tạm hết hàng</p>
+                          : product.stock != null && <button className="store-button-secondary mt-2" type="button" onClick={() => add(product)}>Thêm vào giỏ</button>}
+                    </th>
+                  ))}
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {[
+                  { key: 'price', label: 'Giá', value: (product: Column) => formatPrice(product.price) },
+                  { key: 'warranty', label: 'Bảo hành', value: (product: Column) => product.warrantyMonths == null ? '—' : `${product.warrantyMonths} tháng` },
+                  ...visible.map((key) => ({ key, label: formatSpecLabel(key), value: (product: Column) => showValue(product.specs?.[key]) })),
+                ].map((row) => (
+                  <tr key={row.key}>
+                    <th scope="row" className="sticky left-0 z-10 bg-slate-50 p-3 text-left font-semibold">{row.label}</th>
+                    {columns.map((product) => <td key={product.id} className="border-l border-slate-200 p-3 text-slate-700">{row.value(product)}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </div>
   );
 }

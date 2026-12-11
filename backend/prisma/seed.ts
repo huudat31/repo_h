@@ -2,6 +2,12 @@ import { PrismaClient, Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
+const obsoleteEcovacsImages = [
+  'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=800&q=80',
+  'https://site-static.ecovacs.com/upload/sg/image/product/2024/04/25/085915_2762-DEBBOT-T30-PRO-OMNI-Black-1280x1280.jpg',
+  'https://site-static.ecovacs.com/upload/sg/image/product/2024/03/13/102548_6518-DEBBOT-T30-PRO-OMNI-Black-1280x1280-3.jpg',
+];
+const ecovacsProductImages = ['/images/products/robot-ecovacs-t30-pro.jpg'];
 
 async function main() {
   console.log('🌱 Seeding expanded database for Storefront...');
@@ -89,7 +95,6 @@ async function main() {
       name: 'Ecovacs',
       slug: 'ecovacs',
       origin: 'Quốc tế',
-      logoUrl: 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=200&q=80',
     },
   });
 
@@ -176,7 +181,7 @@ async function main() {
       price: 249000,
       originalPrice: 350000,
       stock: 100,
-      images: ['https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80'],
+      images: ['/images/products/chan-de-may-giat-inox.jpg'],
       categoryId: catPhuKien.id,
       specs: { chat_lieu: 'Inox 304 kết hợp đế cao su giảm chấn', tai_trong: '300 kg' },
     },
@@ -191,7 +196,7 @@ async function main() {
       sku: 'PK-NUOCGIAT-OMO',
       price: 189000,
       stock: 200,
-      images: ['https://images.unsplash.com/photo-1585421514738-01798e348b17?auto=format&fit=crop&w=800&q=80'],
+      images: ['/images/products/nuoc-giat-omo-matic.jpg'],
       categoryId: catPhuKien.id,
       specs: { dung_tich: '3.6 kg', mui_huong: 'Hương thơm thanh mát Comfort' },
     },
@@ -213,11 +218,9 @@ async function main() {
       stock: 30,
       images: [
         'https://images.unsplash.com/photo-1626806787461-102c1bfaaea1?auto=format&fit=crop&w=800&q=80',
-        'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80',
       ],
       media360Urls: [
         'https://images.unsplash.com/photo-1626806787461-102c1bfaaea1?auto=format&fit=crop&w=800&q=80',
-        'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80',
       ],
       categoryId: catDienLanh.id,
       brandId: brandPana.id,
@@ -259,7 +262,7 @@ async function main() {
       originalPrice: 5690000,
       stock: 45,
       images: [
-        'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=800&q=80',
+        '/images/products/noi-chien-philips-xxl.jpg',
       ],
       categoryId: catGiaDung.id,
       brandId: brandPhilips.id,
@@ -299,7 +302,7 @@ async function main() {
       originalPrice: 2890000,
       stock: 60,
       images: [
-        'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?auto=format&fit=crop&w=800&q=80',
+        '/images/products/noi-chien-sunhouse-mama.jpg',
       ],
       categoryId: catGiaDung.id,
       brandId: brandSunhouse.id,
@@ -319,7 +322,7 @@ async function main() {
   });
 
   // SP 4: Điều hòa Panasonic Inverter 1.5 HP
-  await prisma.product.upsert({
+  const pDieuHoaPana = await prisma.product.upsert({
     where: { slug: 'dieu-hoa-panasonic-inverter-1-5-hp' },
     update: {},
     create: {
@@ -332,7 +335,7 @@ async function main() {
       originalPrice: 17590000,
       stock: 40,
       images: [
-        'https://images.unsplash.com/photo-1614633833026-06203530c33a?auto=format&fit=crop&w=800&q=80',
+        '/images/products/dieu-hoa-panasonic-inverter.jpg',
       ],
       categoryId: catDienLanh.id,
       brandId: brandPana.id,
@@ -364,14 +367,7 @@ async function main() {
       price: 18990000,
       originalPrice: 22990000,
       stock: 35,
-      images: [
-        'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=800&q=80',
-        'https://images.unsplash.com/photo-1558317374-067fb5f30001?auto=format&fit=crop&w=800&q=80',
-      ],
-      media360Urls: [
-        'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=800&q=80',
-        'https://images.unsplash.com/photo-1558317374-067fb5f30001?auto=format&fit=crop&w=800&q=80',
-      ],
+      images: ecovacsProductImages,
       categoryId: catSmartHome.id,
       brandId: brandEcovacs.id,
       warrantyMonths: 24,
@@ -387,6 +383,21 @@ async function main() {
         thoi_gian_bao_hanh: '24 tháng chính hãng',
       },
     },
+  });
+  await prisma.product.updateMany({
+    where: { id: pRobotEcovacs.id, images: { hasSome: obsoleteEcovacsImages } },
+    data: { images: ecovacsProductImages },
+  });
+  await prisma.product.updateMany({
+    where: { id: pRobotEcovacs.id, media360Urls: { hasSome: obsoleteEcovacsImages } },
+    data: { media360Urls: [] },
+  });
+  await prisma.brand.updateMany({
+    where: {
+      id: brandEcovacs.id,
+      logoUrl: 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=200&q=80',
+    },
+    data: { logoUrl: null },
   });
 
   // SP 6: TV OLED Sony Bravia XR 65 Inch 4K 120Hz
@@ -459,7 +470,7 @@ async function main() {
   });
 
   // SP 8: Máy Lọc Không Khí Thông Minh Philips Series 4000i
-  await prisma.product.upsert({
+  const pMayLocPhilips = await prisma.product.upsert({
     where: { slug: 'may-loc-khong-khi-philips-series-4000i' },
     update: {},
     create: {
@@ -472,7 +483,7 @@ async function main() {
       originalPrice: 16990000,
       stock: 30,
       images: [
-        'https://images.unsplash.com/photo-1585771724684-38269d6639fd?auto=format&fit=crop&w=800&q=80',
+        '/images/products/may-loc-khong-khi-philips-4000i.jpg',
       ],
       categoryId: catSmartHome.id,
       brandId: brandPhilips.id,
@@ -605,10 +616,71 @@ async function main() {
       rating: 5,
       comment: 'Lòng nồi siêu to, nướng gà 2kg thoải mái. Cảm ứng nhạy và vệ sinh rất nhanh chóng.',
       images: [
-        'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=600&q=80',
+        '/images/products/noi-chien-philips-xxl.jpg',
       ],
       isVerified: true,
     },
+  });
+
+  // Replace broken or mismatched legacy stock URLs in existing databases without touching custom uploads.
+  const legacyProductImageUpgrades: Array<{ id: string; oldUrl: string; nextImages: string[] }> = [
+    {
+      id: pkChanDe.id,
+      oldUrl: 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80',
+      nextImages: ['/images/products/chan-de-may-giat-inox.jpg'],
+    },
+    {
+      id: pkNuocGiat.id,
+      oldUrl: 'https://images.unsplash.com/photo-1585421514738-01798e348b17?auto=format&fit=crop&w=800&q=80',
+      nextImages: ['/images/products/nuoc-giat-omo-matic.jpg'],
+    },
+    {
+      id: pMayGiatPana.id,
+      oldUrl: 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80',
+      nextImages: ['https://images.unsplash.com/photo-1626806787461-102c1bfaaea1?auto=format&fit=crop&w=800&q=80'],
+    },
+    {
+      id: pNoiChienPhilips.id,
+      oldUrl: 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=800&q=80',
+      nextImages: ['/images/products/noi-chien-philips-xxl.jpg'],
+    },
+    {
+      id: pNoiChienSunhouse.id,
+      oldUrl: 'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?auto=format&fit=crop&w=800&q=80',
+      nextImages: ['/images/products/noi-chien-sunhouse-mama.jpg'],
+    },
+    {
+      id: pDieuHoaPana.id,
+      oldUrl: 'https://images.unsplash.com/photo-1614633833026-06203530c33a?auto=format&fit=crop&w=800&q=80',
+      nextImages: ['/images/products/dieu-hoa-panasonic-inverter.jpg'],
+    },
+    {
+      id: pMayLocPhilips.id,
+      oldUrl: 'https://images.unsplash.com/photo-1585771724684-38269d6639fd?auto=format&fit=crop&w=800&q=80',
+      nextImages: ['/images/products/may-loc-khong-khi-philips-4000i.jpg'],
+    },
+  ];
+  for (const upgrade of legacyProductImageUpgrades) {
+    await prisma.product.updateMany({
+      where: { id: upgrade.id, images: { has: upgrade.oldUrl } },
+      data: { images: upgrade.nextImages },
+    });
+  }
+  await prisma.product.updateMany({
+    where: {
+      id: pMayGiatPana.id,
+      media360Urls: { has: 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80' },
+    },
+    data: {
+      media360Urls: ['https://images.unsplash.com/photo-1626806787461-102c1bfaaea1?auto=format&fit=crop&w=800&q=80'],
+    },
+  });
+  await prisma.productReview.updateMany({
+    where: {
+      id: '55d40980-5eca-43ed-a306-ed95c12695b9',
+      images: { has: 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=600&q=80' },
+    },
+    data: { images: ['/images/products/noi-chien-philips-xxl.jpg'] },
   });
 
   // 9. Dữ liệu Bảo hành điện tử mẫu (E-Warranty)

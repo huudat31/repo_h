@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { HealthController } from './modules/health/health.controller';
+import { SecurityModule } from './modules/security/security.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { RedisModule } from './modules/redis/redis.module';
 import { SearchModule } from './modules/search/search.module';
@@ -20,6 +22,7 @@ import { OperationsModule } from './modules/operations/operations.module';
 import { FavoritesModule } from './modules/favorites/favorites.module';
 
 @Module({
+  controllers: [HealthController],
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
@@ -27,6 +30,7 @@ import { FavoritesModule } from './modules/favorites/favorites.module';
     }),
     PrismaModule,
     RedisModule,
+    SecurityModule,
     SearchModule,
     MailModule,
     AuthModule,

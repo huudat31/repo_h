@@ -1,19 +1,24 @@
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
+
+RUN apk add --no-cache openssl
 
 WORKDIR /app
 
 COPY package*.json ./
 COPY prisma ./prisma/
 
-RUN npm install
+RUN npm ci
 
 COPY . .
 
 RUN npm run build
 
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
+
+RUN apk add --no-cache openssl
 
 WORKDIR /app
+ENV NODE_ENV=production
 
 COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/node_modules ./node_modules
@@ -21,5 +26,6 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
 
 EXPOSE 5000
+USER node
 
 CMD ["node", "dist/main"]

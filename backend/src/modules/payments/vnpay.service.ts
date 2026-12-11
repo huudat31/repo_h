@@ -16,6 +16,31 @@ export class VnpayService {
 
   constructor(private configService: ConfigService) {}
 
+  isConfigured() {
+    if (!this.getCredentials()) return false;
+    try {
+      const endpoint = new URL(this.configService.get('VNPAY_URL') || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html');
+      const callback = new URL(this.configService.get('VNPAY_RETURN_URL') || '');
+      const storefront = this.storefrontUrl();
+      return endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password &&
+        /^https?:$/.test(callback.protocol) && !callback.username && !callback.password &&
+        (this.configService.get('NODE_ENV') !== 'production' || (callback.protocol === 'https:' && storefront !== null));
+    } catch {
+      return false;
+    }
+  }
+
+  storefrontUrl() {
+    try {
+      const production = this.configService.get('NODE_ENV') === 'production';
+      const raw = this.configService.get<string>('NEXT_PUBLIC_APP_URL') || (production ? '' : 'http://localhost:3000');
+      const url = new URL(raw);
+      return !url.username && !url.password && (url.protocol === 'https:' || (!production && url.protocol === 'http:')) ? url : null;
+    } catch {
+      return null;
+    }
+  }
+
   private sortObject(obj: Record<string, any>) {
     const sorted: Record<string, any> = {};
     const keys = Object.keys(obj).sort();
@@ -27,9 +52,9 @@ export class VnpayService {
 
   createPaymentUrl(params: CreateVnpayUrlParams): string {
     const credentials = this.getCredentials();
-    if (!credentials) throw new ServiceUnavailableException('VNPAY chưa được cấu hình');
+    if (!credentials || !this.isConfigured()) throw new ServiceUnavailableException('VNPAY chưa được cấu hình');
     const { tmnCode, secretKey } = credentials;
-    const vnpUrl = this.configService.get<string>('VNPAY_URL', 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html');
+    const vnpUrl = this.configService.get<string>('VNPAY_URL') || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html';
     const returnUrl = this.configService.get<string>('VNPAY_RETURN_URL');
     if (!returnUrl) throw new ServiceUnavailableException('VNPAY chưa được cấu hình');
 

@@ -130,6 +130,7 @@ model Product {
   warrantyMonths   Int              @default(12) // Thời gian bảo hành tiêu chuẩn (tháng)
   media360Urls     String[]         @default([]) // Danh sách frame ảnh quay 360 độ
   videoUrl         String? // Video trải nghiệm thực tế
+  model3dUrl       String?
   crossSellIds     String[]         @default([]) // ID các sản phẩm/phụ kiện gợi ý mua kèm
   variants         ProductVariant[]
   orderItems       OrderItem[]
@@ -283,6 +284,7 @@ model OrderItem {
 
   variantId       String?
   flashSaleId     String?
+  warrantyMonths  Int?
   warrantyRequest WarrantyRequest?
 
   @@map("order_items")

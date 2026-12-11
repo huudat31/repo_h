@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentProvider, PaymentStatus, Prisma } from '@prisma/client';
 import { isUUID } from 'class-validator';
 import { SessionUser } from '../auth/auth.guards';
-import { normalizePhone } from '../orders/orders.service';
+import { normalizePhone } from '../orders/phone';
 import { PrismaService } from '../prisma/prisma.service';
 import { MomoService } from './momo.service';
 import { VnpayService } from './vnpay.service';
@@ -17,14 +17,32 @@ export class PaymentsService {
     private config: ConfigService,
   ) {}
 
-  bankDetails() {
-    const bankName = this.config.get<string>('BANK_TRANSFER_BANK_NAME');
-    const accountNumber = this.config.get<string>('BANK_TRANSFER_ACCOUNT_NUMBER');
-    const accountName = this.config.get<string>('BANK_TRANSFER_ACCOUNT_NAME');
-    if (!bankName || !accountNumber || !accountName) {
-      throw new ServiceUnavailableException('Kênh chuyển khoản chưa sẵn sàng');
+  private configuredBank() {
+    const bankName = this.config.get<string>('BANK_TRANSFER_BANK_NAME')?.trim();
+    const accountNumber = this.config.get<string>('BANK_TRANSFER_ACCOUNT_NUMBER')?.trim();
+    const accountName = this.config.get<string>('BANK_TRANSFER_ACCOUNT_NAME')?.trim();
+    return bankName && accountNumber && accountName ? { bankName, accountNumber, accountName } : null;
+  }
+
+  methods() {
+    return { methods: [
+      { provider: PaymentProvider.COD, available: true },
+      { provider: PaymentProvider.BANK_TRANSFER, available: Boolean(this.configuredBank()) },
+      { provider: PaymentProvider.MOMO, available: this.momoService.isConfigured() },
+      { provider: PaymentProvider.VNPAY, available: this.vnpayService.isConfigured() },
+    ] };
+  }
+
+  assertAvailable(provider: PaymentProvider) {
+    if (!this.methods().methods.some((method) => method.provider === provider && method.available)) {
+      throw new BadRequestException('Phương thức thanh toán này hiện chưa sẵn sàng');
     }
-    return { bankName, accountNumber, accountName };
+  }
+
+  bankDetails() {
+    const bank = this.configuredBank();
+    if (!bank) throw new ServiceUnavailableException('Kênh chuyển khoản chưa sẵn sàng');
+    return bank;
   }
 
   async createPaymentUrl(orderId: string, provider: PaymentProvider, ipAddr: string, user?: SessionUser, phone?: string) {

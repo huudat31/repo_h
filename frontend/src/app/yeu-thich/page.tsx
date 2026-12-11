@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { buttonClass } from '@/components/AddressFields';
 import ProductCard, { type ProductCardProps } from '@/components/ProductCard';
+import { StoreSkeleton } from '@/components/StoreState';
 import { ApiError } from '@/lib/api';
 import { getFavorites, subscribeToFavorites } from '@/lib/favorites';
 import { getToken, SESSION_EVENT } from '@/lib/session';
@@ -13,6 +14,7 @@ export default function FavoritesPage() {
   const [loading, setLoading] = useState(true);
   const [signedIn, setSignedIn] = useState(false);
   const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     let request = 0;
@@ -38,14 +40,14 @@ export default function FavoritesPage() {
       unsubscribe();
       window.removeEventListener(SESSION_EVENT, load);
     };
-  }, []);
+  }, [revision]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 md:py-12">
       <h1 className="text-3xl font-bold tracking-tight text-slate-900">Sản phẩm yêu thích</h1>
-      {loading ? <p role="status" className="text-sm text-slate-700">Đang tải danh sách…</p> : !signedIn ? (
+      {loading ? <StoreSkeleton label="Đang tải danh sách yêu thích…" className="max-w-none !p-0" /> : !signedIn ? (
         <Link href="/tai-khoan?next=/yeu-thich" className={buttonClass}>Đăng nhập để xem yêu thích</Link>
-      ) : error ? <p role="alert" className="text-sm text-red-700">{error}</p> : products.length ? (
+      ) : error ? <div className="store-panel space-y-3 p-5"><p role="alert" className="text-sm text-store-sale">{error}</p><button type="button" className="store-button-secondary" onClick={() => setRevision((value) => value + 1)}>Thử lại</button></div> : products.length ? (
         <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
           {products.map((product) => <ProductCard key={product.id} product={product} />)}
         </div>

@@ -4,8 +4,10 @@ import { createHash, randomBytes } from 'crypto';
 import { isUUID } from 'class-validator';
 import { SessionUser } from '../auth/auth.guards';
 import { MailService } from '../notifications/mail.service';
+import { PaymentsService } from '../payments/payments.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOrderDto, OrderLineDto, ReturnDecisionDto, StaffOrdersQuery } from './orders.dto';
+import { normalizePhone } from './phone';
 
 const orderDetails = {
   items: true,
@@ -27,19 +29,18 @@ const payableCodStatuses: OrderStatus[] = ['SHIPPING', 'COMPLETED'];
 
 type StockLine = { productId: string | null; variantId: string | null; quantity: number; flashSaleId?: string | null };
 
-export const normalizePhone = (phone: unknown) => {
-  if (typeof phone !== 'string') return '';
-  const digits = phone.replace(/\D/g, '');
-  return digits.startsWith('84') && digits.length === 11 ? `0${digits.slice(2)}` : digits;
-};
-
 @Injectable()
 export class OrdersService {
   private readonly logger = new Logger(OrdersService.name);
 
-  constructor(private prisma: PrismaService, private mailService: MailService) {}
+  constructor(
+    private prisma: PrismaService,
+    private mailService: MailService,
+    private payments: PaymentsService,
+  ) {}
 
   quote(dto: CreateOrderDto) {
+    this.payments.assertAvailable(dto.paymentProvider);
     return this.inTransaction((tx) => this.calculateOrder(tx, dto, false));
   }
 
@@ -62,6 +63,7 @@ export class OrdersService {
           if (prior) return { order: prior, created: false };
         }
 
+        this.payments.assertAvailable(dto.paymentProvider);
         const { items, ...totals } = await this.calculateOrder(tx, dto, true);
         if (dto.expectedFinalAmount != null && totals.finalAmount !== dto.expectedFinalAmount) {
           throw new ConflictException('Tổng tiền đã thay đổi. Vui lòng kiểm tra lại đơn');
@@ -128,8 +130,8 @@ export class OrdersService {
       return this.redact(order);
     }
     const normalized = normalizePhone(phone);
-    if (normalized.length < 9 || normalized !== normalizePhone(order.recipientPhone)) {
-      throw new NotFoundException('Không tìm thấy đơn hàng theo mã và số điện thoại này');
+    if (order.userId || normalized.length < 9 || normalized !== normalizePhone(order.recipientPhone)) {
+      throw new NotFoundException('Không tìm thấy đơn hàng');
     }
     return {
       id: order.id,
@@ -348,6 +350,7 @@ export class OrdersService {
         quantity: line.quantity,
         sku: stock.sku,
         price: Math.round(sale?.salePrice ?? stock.price),
+        warrantyMonths: product.warrantyMonths,
         specs: (variant?.specs ?? product.specs ?? {}) as Prisma.InputJsonValue,
       });
     }

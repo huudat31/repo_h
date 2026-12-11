@@ -20,6 +20,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
@@ -124,6 +125,12 @@ export class ProductUpdate {
   images?: string[];
 
   @IsOptional()
+  @Transform(trim)
+  @MaxLength(2048)
+  @Matches(/^(https:\/\/[^/\s@]+\/|\/(?!\/))[^\s?#]+\.(glb|gltf)(?:\?[^\s#]*)?$/i)
+  model3dUrl?: string | null;
+
+  @IsOptional()
   @IsInt()
   @Min(0)
   @Max(1000000)
@@ -138,6 +145,61 @@ export class ProductUpdate {
   @IsOptional()
   @IsBoolean()
   isPublished?: boolean;
+}
+
+class NewProductVariant extends VariantPriceUpdate {
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  name: string;
+
+  @Transform(trim)
+  @Matches(/^[A-Z0-9][A-Z0-9._-]{0,63}$/i)
+  sku: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000)
+  stock?: number;
+}
+
+export class ProductCreate extends ProductUpdate {
+  @Transform(trim)
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  @MaxLength(100)
+  slug: string;
+
+  @Transform(trim)
+  @Matches(/^[A-Z0-9][A-Z0-9._-]{0,63}$/i)
+  sku: string;
+
+  @IsUUID()
+  categoryId: string;
+
+  @IsOptional()
+  @IsUUID()
+  brandId?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000)
+  stock?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(120)
+  warrantyMonths?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(40)
+  @ValidateNested({ each: true })
+  @Type(() => NewProductVariant)
+  variants?: NewProductVariant[];
 }
 
 export class UserUpdate {

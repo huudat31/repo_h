@@ -14,7 +14,7 @@ docker compose run --rm backend npm run prisma:seed
 docker compose up -d backend frontend
 ```
 
-Website chạy ở `http://localhost:3000`. API ở `http://localhost:5000/api`, Swagger ở `/api/docs`.
+Website chạy ở `http://localhost:3000`. API ở `http://localhost:5000/api`. Trên container, đặt `ENABLE_API_DOCS=true` để xem Swagger ở `/api/docs`.
 
 Compose tạo URL kết nối từ thông tin PostgreSQL. Nếu tên người dùng hoặc mật khẩu chứa ký tự cần mã hóa trong URL, điền `COMPOSE_DATABASE_URL` với thông tin đã mã hóa và hostname `postgres`. Với volume PostgreSQL đã có dữ liệu, hãy đổi mật khẩu trên tài khoản database rồi cập nhật cấu hình ứng dụng. Biến `POSTGRES_PASSWORD` được dùng khi PostgreSQL khởi tạo volume mới.
 
@@ -39,6 +39,8 @@ Seed sử dụng `DEMO_BUYER_PASSWORD`, `DEMO_STAFF_PASSWORD` và `DEMO_ADMIN_PA
 
 ## Cấu hình triển khai
 
-- Preview cần một PostgreSQL riêng và API NestJS có HTTPS. Cài `NEXT_PUBLIC_API_URL` ở frontend trước khi build. Cài URL frontend Preview vào `CORS_ORIGINS` của API tương ứng. Dùng mã nguồn và migration từ cùng một bản phát hành.
+- Preview cần một PostgreSQL riêng và API NestJS có HTTPS. Đặt `API_BASE_URL` ở phía server frontend trỏ tới URL NestJS. Trình duyệt sử dụng đường dẫn cùng origin `/api/store/*`. Cài `CORS_ORIGINS` cho các client gọi trực tiếp API. Dùng mã nguồn và migration từ cùng một bản phát hành.
 - COD do Staff xác nhận. Chuyển khoản dùng `BANK_TRANSFER_BANK_NAME`, `BANK_TRANSFER_ACCOUNT_NUMBER` và `BANK_TRANSFER_ACCOUNT_NAME` để hiển thị thông tin đối soát.
 - MoMo sandbox cần thông tin tích hợp từ MoMo, URL HTTPS công khai cho `MOMO_IPN_URL` và `MOMO_REDIRECT_URL` trỏ về trang xác nhận trên frontend. Kiểm thử giao dịch thành công, thất bại và callback lặp bằng tài khoản thử trước khi demo.
+
+Xem [checklist triển khai và kiểm thử](docs/audit/DEPLOYMENT_CHECKLIST.md).

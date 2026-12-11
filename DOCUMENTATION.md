@@ -8,11 +8,11 @@ Hệ thống được thiết kế và xây dựng theo chuẩn công nghệ hi�
 
 | Phân hệ | Công nghệ lựa chọn | Mục đích sử dụng |
 | :--- | :--- | :--- |
-| **Frontend** | **Next.js 15 (React 19 / TypeScript / Tailwind CSS / App Router)** | Tối ưu hóa SEO vượt trội nhờ Server-Side Rendering (SSR) & Server Components, giao diện hiện đại, tối ưu tốc độ tải trang. |
+| **Frontend** | **Next.js 14 (React 18 / TypeScript / Tailwind CSS / App Router)** | Tối ưu hóa SEO vượt trội nhờ Server-Side Rendering (SSR) & Server Components, giao diện hiện đại, tối ưu tốc độ tải trang. |
 | **Backend** | **NestJS 10 (TypeScript / Clean Architecture / Modular)** | Hệ thống backend chuẩn doanh nghiệp, kiến trúc Module hóa tách biệt nghiệp vụ rõ ràng, type-safe từ đầu đến cuối. |
 | **Database** | **PostgreSQL 16 kết hợp JSONB (Prisma ORM)** | Đảm bảo tính toàn vẹn giao dịch (ACID) cho dữ liệu quan hệ (User, Orders, Payments) đồng thời hỗ trợ lưu trữ **thuộc tính kỹ thuật linh hoạt (specs)** qua chuẩn PostgreSQL JSONB. |
-| **Cache & Session** | **Redis 7 (ioredis)** | Bộ nhớ đệm dữ liệu truy vấn sản phẩm và quản lý phiên (session), giảm tải tối đa cho cơ sở dữ liệu chính. |
-| **Search Engine** | **Elasticsearch 8.x** | Bộ lọc nâng cao, tìm kiếm đa trường (tên, danh mục, mô tả, khoảng giá, fuzzy search lỗi chính tả). |
+| **Redis tùy chọn** | **Redis 7 (ioredis)** | Giới hạn tần suất được chia sẻ giữa các instance khi kết nối được cấu hình. Xác thực dùng JWT và quyền người dùng lưu trong PostgreSQL. |
+| **Catalog** | **PostgreSQL + Prisma** | Tìm kiếm theo tên, SKU và mô tả. Có lọc danh mục, thương hiệu, giá, công suất và đánh giá. Elasticsearch là tích hợp tùy chọn. |
 | **Cổng thanh toán** | **VNPAY QR & MoMo** | Tích hợp thuật toán tạo URL thanh toán, mã hóa bảo mật SHA512 (VNPAY) và HMAC SHA256 (MoMo), xử lý IPN Webhook và Return URL. |
 | **Đơn vị vận chuyển** | **GHN (Giao Hàng Nhanh) & GHTK (Giao Hàng Tiết Kiệm)** | Tính phí vận chuyển theo thời gian thực (real-time fee calculation) và đồng bộ mã vận đơn tự động. |
 | **Hệ thống Email** | **Nodemailer & SendGrid** | Gửi email hóa đơn xác nhận đơn hàng tự động đến khách hàng. |
@@ -46,14 +46,14 @@ ecommerce-system/
 │           ├── redis/          # Quản lý Cache & Session
 │           ├── search/         # Elasticsearch Client & Indexing
 │           └── prisma/         # Prisma Client Lifecycle
-└── frontend/                   # Next.js 15 App Router Client
+└── frontend/                   # Next.js 14 App Router Client
     ├── Dockerfile
     ├── src/
     │   ├── app/
     │   │   ├── layout.tsx      # Root layout tối ưu SEO, OpenGraph metadata
     │   │   ├── page.tsx        # Trang chủ với banner & sản phẩm nổi bật
     │   │   ├── products/
-    │   │   │   ├── page.tsx    # Danh mục sản phẩm, bộ lọc giá và tìm kiếm Elasticsearch
+    │   │   │   ├── page.tsx    # Danh mục sản phẩm, bộ lọc, sắp xếp và tìm kiếm PostgreSQL
     │   │   │   └── [slug]/     # Trang chi tiết sản phẩm, SEO metadata động, bảng thông số kỹ thuật
     │   │   ├── cart/page.tsx   # Giỏ hàng mua sắm
     │   │   └── checkout/       # Thanh toán: Chọn GHN/GHTK, chọn VNPAY/MoMo, tạo đơn hàng

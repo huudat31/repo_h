@@ -8,7 +8,9 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      borderRadius: { store: 'var(--store-radius)' },
       colors: {
+        store: Object.fromEntries(['ink', 'muted', 'surface', 'panel', 'border', 'primary', 'primary-hover', 'sale'].map((token) => [token, `rgb(var(--store-${token}) / <alpha-value>)`])),
         primary: {
           50: '#eff6ff',
           100: '#dbeafe',

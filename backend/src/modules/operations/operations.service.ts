@@ -17,6 +17,7 @@ import {
   InventoryAdjustment,
   ListQuery,
   OrdersQuery,
+  ProductCreate,
   ProductUpdate,
   UserCreate,
   UserUpdate,
@@ -211,6 +212,7 @@ export class OperationsService {
         description: data.description,
         price: data.price ?? undefined,
         images: data.images ?? undefined,
+        model3dUrl: data.model3dUrl,
         lowStockThreshold: data.lowStockThreshold ?? undefined,
         powerWatts: data.powerWatts,
         isPublished: data.isPublished ?? undefined,
@@ -219,6 +221,64 @@ export class OperationsService {
     }));
     await Promise.all([
       result.isPublished ? this.search.indexProduct(result) : this.search.removeProduct(result.id),
+      this.clearCatalogCache(result.slug),
+    ]);
+    return result;
+  }
+
+  async createProduct(data: ProductCreate, actorId: string) {
+    if (!data.name || data.price == null) throw new BadRequestException('Nhập tên và giá sản phẩm.');
+    const variants = data.variants ?? [];
+    if (variants.length && data.stock) throw new BadRequestException('Nhập tồn kho theo từng biến thể.');
+    const skus = [data.sku, ...variants.map(({ sku }) => sku)];
+    if (new Set(skus.map((sku) => sku.toUpperCase())).size !== skus.length) {
+      throw new BadRequestException('SKU sản phẩm và biến thể phải khác nhau.');
+    }
+
+    const result = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const [category, brand, existingProduct, existingVariant] = await Promise.all([
+        tx.category.findUnique({ where: { id: data.categoryId }, select: { id: true } }),
+        data.brandId ? tx.brand.findUnique({ where: { id: data.brandId }, select: { id: true } }) : null,
+        tx.product.findFirst({ where: { sku: { in: skus, mode: 'insensitive' } }, select: { id: true } }),
+        tx.productVariant.findFirst({ where: { sku: { in: skus, mode: 'insensitive' } }, select: { id: true } }),
+      ]);
+      if (!category || (data.brandId && !brand)) throw new BadRequestException('Danh mục hoặc thương hiệu không tồn tại.');
+      if (existingProduct || existingVariant) throw new ConflictException('Một SKU đã được sử dụng.');
+
+      const product = await tx.product.create({
+        data: {
+          name: data.name,
+          slug: data.slug,
+          sku: data.sku,
+          categoryId: data.categoryId,
+          brandId: data.brandId ?? undefined,
+          description: data.description,
+          images: data.images ?? [],
+          model3dUrl: data.model3dUrl,
+          price: data.price,
+          stock: data.stock ?? 0,
+          powerWatts: data.powerWatts,
+          lowStockThreshold: data.lowStockThreshold ?? undefined,
+          warrantyMonths: data.warrantyMonths ?? undefined,
+          isPublished: data.isPublished ?? false,
+          variants: { create: variants.map(({ name, sku, price, stock }) => ({ name, sku, price, stock: stock ?? 0 })) },
+        },
+        include: { variants: true, category: true, brand: true },
+      });
+      const openingStock = product.variants.length ? product.variants : [{ id: null, stock: product.stock }];
+      const movements = openingStock.filter(({ stock }) => stock > 0).map(({ id, stock }) => ({
+        productId: product.id,
+        variantId: id,
+        quantity: stock,
+        kind: 'RECEIPT' as const,
+        reason: 'Tồn đầu kỳ khi tạo sản phẩm',
+        actorId,
+      }));
+      if (movements.length) await tx.stockMovement.createMany({ data: movements });
+      return product;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+    await Promise.all([
+      result.isPublished ? this.search.indexProduct(result) : undefined,
       this.clearCatalogCache(result.slug),
     ]);
     return result;

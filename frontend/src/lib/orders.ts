@@ -66,3 +66,9 @@ export const RETURN_STATUS: Record<string, string> = {
   APPROVED: 'Đã duyệt',
   REJECTED: 'Đã từ chối',
 };
+
+export const WARRANTY_REQUEST_STATUS: Record<string, string> = {
+  OPEN: 'Mới tiếp nhận',
+  IN_PROGRESS: 'Đang xử lý',
+  RESOLVED: 'Đã xử lý',
+};

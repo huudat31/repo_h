@@ -5,13 +5,15 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CreditCard, MapPin, ShoppingBag } from 'lucide-react';
 import AddressFields, { buttonClass, EMPTY_ADDRESS, fieldClass } from '@/components/AddressFields';
+import { StoreSkeleton } from '@/components/StoreState';
 import { ApiError, fetchApi } from '@/lib/api';
 import { clearCart, getCart, type CartItem } from '@/lib/cart-store';
 import { formatPrice } from '@/lib/formatters';
 import { PAYMENT_METHOD, type Address, type AddressFields as AddressInput, type BuyerOrder } from '@/lib/orders';
 import { fetchWithSession, getStoredUser } from '@/lib/session';
 
-type Payment = 'COD' | 'BANK_TRANSFER' | 'MOMO';
+type Payment = 'COD' | 'BANK_TRANSFER' | 'MOMO' | 'VNPAY';
+type Methods = { methods: { provider: Payment; available: boolean }[] };
 type Quote = Pick<BuyerOrder, 'totalAmount' | 'shippingFee' | 'addonAmount' | 'discountAmount' | 'finalAmount' | 'items'> & { voucherCode?: string | null };
 type Addon = { code: string; name: string; price: number };
 
@@ -19,8 +21,9 @@ const paymentOptions: { value: Payment; detail: string }[] = [
   { value: 'COD', detail: 'Thanh toán khi nhận hàng.' },
   { value: 'BANK_TRANSFER', detail: 'Nhận nội dung và thông tin chuyển khoản sau khi đặt hàng.' },
   { value: 'MOMO', detail: 'Tiếp tục đến cổng thanh toán ví điện tử.' },
+  { value: 'VNPAY', detail: 'Tiếp tục đến cổng thanh toán VNPAY.' },
 ];
-const panel = 'space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6';
+const panel = 'store-panel space-y-4 p-5 sm:p-6';
 const INTENT_KEY = 'techstore_order_intent';
 
 async function idempotencyKey(payload: string) {
@@ -50,24 +53,67 @@ export default function CheckoutPage() {
   const [addressError, setAddressError] = useState('');
   const [addonError, setAddonError] = useState('');
   const [signedIn, setSignedIn] = useState(false);
-  const [bankAvailable, setBankAvailable] = useState<boolean | null>(null);
+  const [methods, setMethods] = useState<Set<Payment>>();
+  const [methodsError, setMethodsError] = useState(false);
+  const [methodsRevision, setMethodsRevision] = useState(0);
 
   useEffect(() => {
-    const current = getCart();
-    setCart(current);
+    const sync = () => {
+      setCart(getCart());
+      setQuote(undefined);
+    };
+    sync();
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+
+  const hasItems = Boolean(cart?.length);
+  useEffect(() => {
+    if (!hasItems) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     const user = getStoredUser();
-    setSignedIn(Boolean(user));
     if (user) {
-      setAddress((previous) => ({ ...previous, recipientName: user.fullName, phone: user.phone || '' }));
-      fetchWithSession<Address[]>('/auth/addresses').then(setSavedAddresses).catch(() => {
-        setAddressError('Không thể tải địa chỉ đã lưu. Bạn vẫn có thể nhập địa chỉ giao hàng.');
+      fetchWithSession<Address[]>('/auth/addresses', { signal }).then((addresses) => {
+        if (signal.aborted) return;
+        setSignedIn(true);
+        setSavedAddresses(addresses);
+        setAddress((previous) => ({
+          ...previous,
+          recipientName: previous.recipientName || user.fullName,
+          phone: previous.phone || user.phone || '',
+        }));
+      }).catch((error: unknown) => {
+        if (!signal.aborted && !(error instanceof ApiError && error.status === 401)) setAddressError('Không thể tải địa chỉ đã lưu. Bạn vẫn có thể nhập địa chỉ giao hàng.');
       });
     }
-    fetchApi<Addon[]>('/addons').then(setAddons).catch(() => {
-      setAddonError('Tạm thời chưa tải được dịch vụ đi kèm.');
+    fetchApi<Addon[]>('/addons', { signal }).then((items) => {
+      if (!signal.aborted) setAddons(items);
+    }).catch(() => {
+      if (!signal.aborted) setAddonError('Tạm thời chưa tải được dịch vụ đi kèm.');
     });
-    fetchApi('/payments/bank-details').then(() => setBankAvailable(true)).catch(() => setBankAvailable(false));
-  }, []);
+    return () => controller.abort();
+  }, [hasItems]);
+
+  useEffect(() => {
+    if (!hasItems) return;
+    const controller = new AbortController();
+    setMethodsError(false);
+    fetchApi<Methods>('/payments/methods', { signal: controller.signal }).then(({ methods }) => {
+      if (controller.signal.aborted) return;
+      const available = new Set<Payment>(methods.filter((method) => method.available).map((method) => method.provider));
+      setMethods(available);
+      setPaymentProvider((previous) => available.has(previous) ? previous : (Array.from(available)[0] ?? 'COD'));
+      setQuote(undefined);
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      setMethods(new Set<Payment>(['COD']));
+      setMethodsError(true);
+      setPaymentProvider('COD');
+      setQuote(undefined);
+    });
+    return () => controller.abort();
+  }, [hasItems, methodsRevision]);
 
   function changeAddress(next: AddressInput) {
     setAddress(next);
@@ -82,7 +128,7 @@ export default function CheckoutPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !cart?.length) return;
+    if (busy || !cart?.length || !methods?.has(paymentProvider)) return;
     setError('');
     setBusy(true);
     const payload = {
@@ -122,7 +168,7 @@ export default function CheckoutPage() {
     }
   }
 
-  if (cart === null) return <p role="status" className="p-10 text-center text-sm">Đang tải giỏ hàng…</p>;
+  if (cart === null) return <StoreSkeleton label="Đang tải giỏ hàng…" />;
   if (cart.length === 0) {
     return <div className="mx-auto max-w-lg space-y-4 px-4 py-16 text-center"><h1 className="text-2xl font-bold">Giỏ hàng trống</h1><Link href="/products" className={buttonClass}>Xem sản phẩm</Link></div>;
   }
@@ -156,13 +202,14 @@ export default function CheckoutPage() {
             </section>
             <section className={panel}>
               <h2 className="flex items-center gap-2 font-bold"><CreditCard className="h-5 w-5 text-blue-700" /> Phương thức thanh toán</h2>
+              {methodsError && <p role="status" className="text-sm text-store-muted">Chưa tải được các phương thức trực tuyến. <button type="button" onClick={() => setMethodsRevision((value) => value + 1)} className="font-semibold text-store-primary underline">Thử lại</button></p>}
               <div className="grid gap-2">
                 {paymentOptions.map(({ value, detail }) => (
                   <label key={value} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${paymentProvider === value ? 'border-blue-600 bg-blue-50' : 'border-slate-200'}`}>
-                    <input className="mt-1" type="radio" name="payment" value={value} checked={paymentProvider === value} disabled={value === 'BANK_TRANSFER' && bankAvailable === false} onChange={() => { setPaymentProvider(value); setQuote(undefined); }} />
+                    <input className="mt-1" type="radio" name="payment" value={value} checked={paymentProvider === value} disabled={!methods?.has(value)} onChange={() => { setPaymentProvider(value); setQuote(undefined); }} />
                     <span>
                       <span className="block text-sm font-semibold">{PAYMENT_METHOD[value]}</span>
-                      <span className="block text-xs leading-5 text-slate-600">{value === 'BANK_TRANSFER' && bankAvailable === false ? 'Chuyển khoản hiện chưa khả dụng.' : detail}</span>
+                      <span className="block text-xs leading-5 text-slate-600">{methods && !methods.has(value) ? 'Chưa khả dụng.' : detail}</span>
                     </span>
                   </label>
                 ))}
@@ -208,7 +255,7 @@ export default function CheckoutPage() {
               </dl>
             ) : <p className="text-sm text-slate-600">Kiểm tra đơn để xem giá, phí giao hàng và giảm giá trước khi xác nhận.</p>}
             {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-            <button className={`${buttonClass} w-full`} disabled={busy}>{busy ? 'Đang xử lý…' : quote ? 'Xác nhận đặt hàng' : 'Kiểm tra đơn hàng'}</button>
+            <button className={`${buttonClass} w-full`} disabled={busy || !methods?.has(paymentProvider)}>{busy ? 'Đang xử lý…' : quote ? 'Xác nhận đặt hàng' : 'Kiểm tra đơn hàng'}</button>
             <Link href="/cart" className="block text-center text-sm font-medium text-blue-700 hover:underline">Quay lại giỏ hàng</Link>
           </section>
         </fieldset>

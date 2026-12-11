@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { buttonClass, fieldClass } from '@/components/AddressFields';
 import { ApiError } from '@/lib/api';
 import { formatDate, formatPrice } from '@/lib/formatters';
-import { ORDER_STATUS, PAYMENT_STATUS, RETURN_STATUS, type BuyerOrder } from '@/lib/orders';
+import { ORDER_STATUS, PAYMENT_STATUS, RETURN_STATUS, WARRANTY_REQUEST_STATUS, type BuyerOrder } from '@/lib/orders';
 import { fetchWithSession, getToken } from '@/lib/session';
 
 type WarrantyRequest = {
@@ -19,10 +19,6 @@ type WarrantyRequest = {
 type OrderAction =
   | { type: 'cancel' | 'return'; orderId: string }
   | { type: 'warranty'; orderItemId: string; productName: string };
-
-const WARRANTY_STATUS: Record<string, string> = {
-  PENDING: 'Chờ xử lý', IN_PROGRESS: 'Đang xử lý', RESOLVED: 'Đã xử lý', REJECTED: 'Đã từ chối',
-};
 
 export default function BuyerOrdersPage() {
   const [orders, setOrders] = useState<BuyerOrder[]>([]);
@@ -96,7 +92,7 @@ export default function BuyerOrdersPage() {
     <div className="mx-auto max-w-4xl space-y-6 px-4 py-8 md:py-12">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-3xl font-bold tracking-tight text-slate-900">Đơn hàng của tôi</h1>
-        <Link href="/tai-khoan" className="text-sm font-semibold text-blue-700 hover:underline">Tài khoản</Link>
+        <Link href="/tai-khoan" className="inline-flex min-h-11 items-center text-sm font-semibold text-blue-700 hover:underline">Tài khoản</Link>
       </header>
       {loading ? <p role="status" className="text-sm text-slate-700">Đang tải thông tin đơn hàng…</p> : !authorized ? (
         <Link href="/tai-khoan?next=/tai-khoan/don-hang" className={buttonClass}>Đăng nhập để xem đơn hàng</Link>
@@ -159,7 +155,7 @@ export default function BuyerOrdersPage() {
             <ul className="space-y-3">
               {warrantyRequests.map((request) => (
                 <li key={request.id} className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-sm">
-                  <p><strong>{request.productName}</strong> · {WARRANTY_STATUS[request.status] ?? request.status}</p>
+                  <p><strong>{request.productName}</strong> · {WARRANTY_REQUEST_STATUS[request.status] ?? request.status}</p>
                   <p>{request.message}</p>
                   {request.response && <p className="rounded-lg bg-slate-50 p-3">Phản hồi của cửa hàng · {request.response}</p>}
                   <p className="text-xs text-slate-600">{formatDate(request.createdAt)}</p>

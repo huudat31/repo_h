@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -9,25 +10,25 @@ import DetailActions, { type DetailProduct } from './DetailActions';
 
 type Product = DetailProduct & {
   media360Urls?: string[];
+  model3dUrl?: string | null;
   videoUrl?: string | null;
   reviews?: ReviewItem[];
   crossSells?: ProductCardProps['product'][];
 };
 
-function getProduct(slug: string) {
-  return fetchApi<Product>(`/products/slug/${encodeURIComponent(slug)}`);
-}
+const getProduct = cache((slug: string) => fetchApi<Product>(`/products/slug/${encodeURIComponent(slug)}`));
 
 export async function generateMetadata({ params }: { params: { slug: string } }): Promise<Metadata> {
   try {
     const product = await getProduct(params.slug);
     return {
-      title: `${product.name} – TechStore`,
+      title: product.name,
       description: product.shortDescription || product.description || undefined,
       openGraph: { title: product.name, images: product.images?.[0] ? [{ url: product.images[0] }] : [] },
     };
-  } catch {
-    return { title: 'Chi tiết sản phẩm – TechStore' };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) notFound();
+    return { title: 'Chi tiết sản phẩm', robots: { index: false, follow: true } };
   }
 }
 
@@ -54,7 +55,7 @@ export default async function ProductDetailPage({ params }: { params: { slug: st
         {product.categoryId && product.category && <><span aria-hidden="true">/</span><Link href={`/products?categoryId=${encodeURIComponent(product.categoryId)}`} className="hover:underline">{product.category.name}</Link></>}
       </nav>
       <div className="grid items-start gap-7 lg:grid-cols-2 lg:gap-10">
-        <Product360Viewer images={product.images ?? []} media360Urls={product.media360Urls ?? []} videoUrl={product.videoUrl} productName={product.name} />
+        <Product360Viewer images={product.images ?? []} media360Urls={product.media360Urls ?? []} videoUrl={product.videoUrl} model3dUrl={product.model3dUrl} productName={product.name} />
         <DetailActions product={product} />
       </div>
       <ReviewsSection productId={product.id} productSlug={product.slug} reviews={product.reviews ?? []} />

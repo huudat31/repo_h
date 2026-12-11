@@ -2,6 +2,7 @@
 
 import { FormEvent, Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { StoreSkeleton } from '@/components/StoreState';
 import { useSearchParams } from 'next/navigation';
 import { buttonClass, fieldClass } from '@/components/AddressFields';
 import OrderSummary from '@/components/buyer/OrderSummary';
@@ -65,5 +66,5 @@ function Tracking() {
 }
 
 export default function OrderTrackingPage() {
-  return <Suspense fallback={<p role="status" className="p-10 text-center">Đang tải…</p>}><Tracking /></Suspense>;
+  return <Suspense fallback={<StoreSkeleton label="Đang tải tra cứu đơn hàng…" className="max-w-2xl" />}><Tracking /></Suspense>;
 }

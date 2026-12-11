@@ -25,6 +25,8 @@ export class GhtkService {
 
     return axios.create({
       baseURL,
+      timeout: 5000,
+      maxRedirects: 0,
       headers: {
         Token: token,
         'Content-Type': 'application/json',
@@ -50,8 +52,8 @@ export class GhtkService {
         return response.data.fee.fee;
       }
       return 30000;
-    } catch (err: any) {
-      this.logger.warn(`GHTK Fee calculation fallback used: ${err.message}`);
+    } catch {
+      this.logger.warn('Đang dùng phí dự kiến cho GHTK.');
       return 30000; // Fallback VND
     }
   }

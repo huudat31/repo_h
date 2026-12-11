@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic';
 import { useState, useRef } from 'react';
 import { ChevronLeft, ChevronRight, ImageOff } from 'lucide-react';
+import { getProductModelUrl } from '@/components/3d/model-url';
 
 const Product3DCanvasViewer = dynamic(() => import('@/components/3d/Product3DCanvasViewer'), {
   ssr: false,
@@ -27,10 +28,11 @@ function videoEmbed(url?: string | null) {
   return undefined;
 }
 
-export default function Product360Viewer({ images, media360Urls = [], videoUrl, productName }: {
+export default function Product360Viewer({ images, media360Urls = [], videoUrl, model3dUrl, productName }: {
   images: string[];
   media360Urls?: string[];
   videoUrl?: string | null;
+  model3dUrl?: string | null;
   productName: string;
 }) {
   const [mode, setMode] = useState<Mode>('gallery');
@@ -44,7 +46,8 @@ export default function Product360Viewer({ images, media360Urls = [], videoUrl, 
   const modes: { value: Mode; title: string }[] = [{ value: 'gallery', title: 'Hình ảnh' }];
   if (frames.length > 1) modes.push({ value: '360', title: 'Ảnh 360°' });
   if (embed) modes.push({ value: 'video', title: 'Video' });
-  modes.push({ value: '3d', title: 'Mô hình 3D' });
+  const modelUrl = getProductModelUrl(model3dUrl);
+  if (modelUrl) modes.push({ value: '3d', title: 'Mô hình 3D' });
 
   function moveFrame(step: number) {
     setCurrentFrame((frame) => (frame + step + frames.length) % frames.length);
@@ -59,7 +62,7 @@ export default function Product360Viewer({ images, media360Urls = [], videoUrl, 
           </button>
         ))}
       </nav>
-      {mode === '3d' ? <Product3DCanvasViewer productName={productName} /> : (
+      {mode === '3d' && modelUrl ? <Product3DCanvasViewer modelUrl={modelUrl} productName={productName} image={images[0]} /> : (
         <div className="relative grid aspect-[5/4] w-full place-items-center overflow-hidden rounded-2xl border border-slate-200 bg-white">
           {mode === 'video' && embed ? (
             <iframe src={embed} title={`Video về ${productName}`} allowFullScreen className="absolute inset-0 h-full w-full" />

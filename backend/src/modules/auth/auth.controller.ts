@@ -3,17 +3,20 @@ import { AuthGuard } from '@nestjs/passport';
 import { ChangePasswordDto, LoginDto, RegisterDto, SaveAddressDto } from './auth.dto';
 import { SessionRequest } from './auth.guards';
 import { AuthService } from './auth.service';
+import { RateLimit } from '../security/rate-limit';
 
 @Controller('auth')
 export class AuthController {
   constructor(private authService: AuthService) {}
 
   @Post('register')
+  @RateLimit({ name: 'register', addressLimit: 60, subject: (request) => request.body?.email, subjectLimit: 5, windowMs: 60_000 })
   register(@Body() body: RegisterDto) {
     return this.authService.register(body);
   }
 
   @Post('login')
+  @RateLimit({ name: 'login', addressLimit: 180, subject: (request) => request.body?.email, subjectLimit: 8, windowMs: 60_000 })
   login(@Body() body: LoginDto) {
     return this.authService.login(body);
   }

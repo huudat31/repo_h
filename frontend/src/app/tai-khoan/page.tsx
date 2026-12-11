@@ -5,12 +5,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Heart, MapPin, Package, ShieldCheck } from 'lucide-react';
 import AddressFields, { buttonClass, EMPTY_ADDRESS, fieldClass } from '@/components/AddressFields';
+import { StoreSkeleton } from '@/components/StoreState';
 import { ApiError, fetchApi } from '@/lib/api';
 import type { Address, AddressFields as AddressInput } from '@/lib/orders';
-import { clearSession, fetchWithSession, getStoredUser, saveSession, type Session, type SessionUser } from '@/lib/session';
+import { clearSession, fetchWithSession, getToken, saveSession, SESSION_EVENT, type Session, type SessionUser } from '@/lib/session';
 
-const secondaryButton = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:border-blue-500 hover:text-blue-700 disabled:opacity-60';
-const sectionClass = 'space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7';
+const secondaryButton = 'store-button-secondary';
+const sectionClass = 'store-panel space-y-5 p-5 sm:p-7';
 
 function AuthForm({ initialRegister, onAuthenticated }: { initialRegister: boolean; onAuthenticated: (user: SessionUser) => void }) {
   const router = useRouter();
@@ -31,9 +32,9 @@ function AuthForm({ initialRegister, onAuthenticated }: { initialRegister: boole
       saveSession(session);
       onAuthenticated(session.user);
       const next = new URLSearchParams(window.location.search).get('next');
-      if (session.user.role !== 'CUSTOMER') router.replace('/portal');
-      else if (next?.startsWith('/') && !next.startsWith('//') && !next.includes('\\')) router.replace(next);
-      else router.replace('/tai-khoan');
+      const allowed = session.user.role === 'ADMIN' ? ['/admin', '/portal'] : session.user.role === 'STAFF' ? ['/portal'] : ['/checkout', '/yeu-thich', '/tai-khoan/don-hang'];
+      if (next && allowed.includes(next)) router.replace(next);
+      else router.replace(session.user.role === 'CUSTOMER' ? '/tai-khoan' : '/portal');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Không thể kết nối. Vui lòng thử lại.');
     } finally {
@@ -80,8 +81,7 @@ function AuthForm({ initialRegister, onAuthenticated }: { initialRegister: boole
   );
 }
 
-function PasswordForm() {
-  const [message, setMessage] = useState('');
+function PasswordForm({ onChanged }: { onChanged: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -91,7 +91,6 @@ function PasswordForm() {
     const fields = new FormData(form);
     const newPassword = fields.get('newPassword');
     setError('');
-    setMessage('');
     if (newPassword !== fields.get('confirmPassword')) {
       setError('Mật khẩu nhập lại chưa khớp.');
       return;
@@ -103,7 +102,7 @@ function PasswordForm() {
         body: JSON.stringify({ currentPassword: fields.get('currentPassword'), newPassword }),
       });
       form.reset();
-      setMessage('Đã cập nhật mật khẩu.');
+      onChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Không thể cập nhật mật khẩu. Vui lòng thử lại.');
     } finally {
@@ -128,7 +127,6 @@ function PasswordForm() {
           <input name="confirmPassword" type="password" autoComplete="new-password" className={fieldClass} minLength={8} required />
         </label>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-        {message && <p role="status" className="text-sm text-emerald-700">{message}</p>}
         <button className={`${buttonClass} justify-self-start`} disabled={busy}>{busy ? 'Đang lưu…' : 'Cập nhật mật khẩu'}</button>
       </form>
     </section>
@@ -239,32 +237,67 @@ function AddressBook() {
 export default function AccountPage() {
   const router = useRouter();
   const [user, setUser] = useState<SessionUser | null>(null);
-  const [ready, setReady] = useState(false);
+  const [verifying, setVerifying] = useState(true);
+  const [verificationError, setVerificationError] = useState(false);
   const [initialRegister, setInitialRegister] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setInitialRegister(new URLSearchParams(window.location.search).get('mode') === 'register');
-    const stored = getStoredUser();
-    setUser(stored);
-    setReady(true);
-    if (stored) {
-      fetchWithSession<SessionUser>('/auth/profile')
-        .then((profile) => { if (!cancelled) setUser({ ...stored, ...profile }); })
-        .catch((error) => {
-          if (!cancelled && error instanceof ApiError && error.status === 401) {
-            clearSession();
+    setVerificationError(false);
+    if (!getToken()) {
+      setUser(null);
+      setVerifying(false);
+    } else {
+      setVerifying(true);
+      fetchWithSession<SessionUser>('/auth/profile', { signal: controller.signal })
+        .then((profile) => { if (!controller.signal.aborted) setUser(profile); })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted) {
             setUser(null);
+            setVerificationError(!(error instanceof ApiError && error.status === 401));
           }
-        });
+        })
+        .finally(() => { if (!controller.signal.aborted) setVerifying(false); });
     }
-    return () => { cancelled = true; };
-  }, []);
+    const expired = () => {
+      if (!getToken()) {
+        controller.abort();
+        setUser(null);
+        setVerificationError(false);
+        setVerifying(false);
+      }
+    };
+    window.addEventListener(SESSION_EVENT, expired);
+    window.addEventListener('storage', expired);
+    return () => {
+      window.removeEventListener(SESSION_EVENT, expired);
+      window.removeEventListener('storage', expired);
+      controller.abort();
+    };
+  }, [revision]);
 
-  if (!ready) return <p role="status" className="p-10 text-center text-sm">Đang tải tài khoản…</p>;
+  if (verifying) return <StoreSkeleton label="Đang xác thực tài khoản…" className="max-w-md" />;
+  if (verificationError) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-10">
+        <section className={sectionClass}>
+          <h1 className="text-2xl font-bold">Chưa thể xác thực tài khoản</h1>
+          <p role="alert" className="text-sm text-store-muted">Kiểm tra kết nối và thử lại.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={buttonClass} onClick={() => setRevision((value) => value + 1)}>Thử lại</button>
+            <button type="button" className={secondaryButton} onClick={() => { clearSession(); setVerificationError(false); }}>Đăng xuất</button>
+          </div>
+        </section>
+      </div>
+    );
+  }
   if (!user) {
     return (
       <div className="px-4 py-10 sm:py-16">
+        {notice && <p role="status" className="mx-auto mb-3 max-w-md rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
         <AuthForm initialRegister={initialRegister} onAuthenticated={setUser} />
       </div>
     );
@@ -273,13 +306,13 @@ export default function AccountPage() {
   const isBuyer = user.role === 'CUSTOMER';
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 md:py-12">
-      <header className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-slate-900">Tài khoản</h1>
           <p className="mt-1 text-sm text-slate-600">{user.fullName || user.email} · {user.email}</p>
         </div>
         <button className={secondaryButton} onClick={() => { clearSession(); setUser(null); router.replace('/tai-khoan'); }}>Đăng xuất</button>
-      </header>
+      </div>
       <nav className="flex flex-wrap gap-3" aria-label="Tiện ích tài khoản">
         {isBuyer ? (
           <>
@@ -292,7 +325,7 @@ export default function AccountPage() {
       </nav>
       <div className="grid items-start gap-6 lg:grid-cols-2">
         {isBuyer && <AddressBook />}
-        <PasswordForm />
+        <PasswordForm onChanged={() => { setNotice("Mật khẩu đã đổi. Đăng nhập lại để tiếp tục."); clearSession(); }} />
       </div>
     </div>
   );

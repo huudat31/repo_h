@@ -1,6 +1,20 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { OrderStatus, Prisma, ReturnStatus, WarrantyRequestStatus } from '@prisma/client';
+import { isUUID } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function warrantyEndDate(start: Date, months: number) {
+  const expiry = new Date(start);
+  const day = expiry.getUTCDate();
+  expiry.setUTCDate(1);
+  expiry.setUTCMonth(expiry.getUTCMonth() + months);
+  const endOfMonth = new Date(expiry);
+  endOfMonth.setUTCMonth(endOfMonth.getUTCMonth() + 1, 0);
+  expiry.setUTCDate(Math.min(day, endOfMonth.getUTCDate()));
+  return expiry;
+}
 
 @Injectable()
 export class WarrantyService {
@@ -33,29 +47,34 @@ export class WarrantyService {
           },
         },
       },
+      orderBy: { startDate: 'desc' },
+      take: 25,
     });
 
     if (!records || records.length === 0) {
       throw new NotFoundException('Không tìm thấy hồ sơ bảo hành điện tử');
     }
 
+    const now = Date.now();
     return records.map((record) => {
-      const isExpired = new Date() > record.endDate;
+      const isExpired = now >= record.endDate.getTime() || record.status === 'EXPIRED';
+      const isPending = now < record.startDate.getTime();
       const daysRemaining = Math.max(
         0,
-        Math.ceil((record.endDate.getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24)),
+        isExpired ? 0 : Math.ceil((record.endDate.getTime() - now) / DAY_MS),
       );
 
       return {
         id: record.id,
-        serialNumber: record.serialNumber,
+        serialNumber: record.customerPhone === clean && record.serialNumber.toLowerCase() !== clean.toLowerCase()
+          ? `••••${record.serialNumber.slice(-4)}` : record.serialNumber,
         startDate: record.startDate,
         endDate: record.endDate,
         status: record.status,
         product: record.product,
         isExpired,
         daysRemaining,
-        statusText: isExpired ? 'ĐÃ HẾT HẠN' : 'CÒN HIỆU LỰC',
+        statusText: isExpired ? 'ĐÃ HẾT HẠN' : isPending ? 'CHƯA BẮT ĐẦU' : 'CÒN HIỆU LỰC',
       };
     });
   }
@@ -76,25 +95,46 @@ export class WarrantyService {
 
   async createRequest(userId: string, body: { orderItemId?: string; message?: string }) {
     const message = typeof body.message === 'string' ? body.message.trim() : '';
-    if (typeof body.orderItemId !== 'string' || message.length < 5 || message.length > 2000) {
+    if (!isUUID(body.orderItemId) || message.length < 5 || message.length > 2000) {
       throw new BadRequestException('Chọn sản phẩm và mô tả vấn đề từ 5 đến 2.000 ký tự');
     }
 
-    const item = await this.prisma.orderItem.findFirst({
-      where: {
-        id: body.orderItemId,
-        order: { userId, status: OrderStatus.COMPLETED, NOT: { returnRequest: { is: { status: ReturnStatus.APPROVED } } } },
-      },
-      select: { id: true, productName: true },
-    });
-    if (!item) throw new NotFoundException('Không tìm thấy sản phẩm đã giao trong đơn của bạn');
-
     try {
-      const request = await this.prisma.warrantyRequest.create({ data: { userId, orderItemId: item.id, message } });
-      return { ...request, productName: item.productName };
+      return await this.prisma.$transaction(async (tx) => {
+        const item = await tx.orderItem.findFirst({
+          where: {
+            id: body.orderItemId,
+            order: { userId, status: OrderStatus.COMPLETED, NOT: { returnRequest: { is: { status: ReturnStatus.APPROVED } } } },
+          },
+          select: {
+            id: true, orderId: true, productId: true, productName: true, warrantyMonths: true,
+            product: { select: { warrantyMonths: true } },
+            order: { select: { completedAt: true } },
+          },
+        });
+        if (!item) throw new NotFoundException('Không tìm thấy sản phẩm đã giao trong đơn của bạn');
+
+        const now = new Date();
+        const records = item.productId ? await tx.warrantyRecord.findMany({
+          where: { orderId: item.orderId, productId: item.productId },
+          select: { startDate: true, endDate: true, status: true },
+        }) : [];
+        const months = item.warrantyMonths ?? item.product?.warrantyMonths ?? 0;
+        const start = item.order.completedAt;
+        const covered = records.length > 0
+          ? records.some((record) => record.status !== 'EXPIRED' && record.startDate <= now && now < record.endDate)
+          : start && start <= now && months > 0 && now < warrantyEndDate(start, months);
+        if (!covered) throw new ConflictException('Sản phẩm không còn trong thời hạn bảo hành');
+
+        const request = await tx.warrantyRequest.create({ data: { userId, orderItemId: item.id, message } });
+        return { ...request, productName: item.productName };
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new ConflictException('Sản phẩm này đã có yêu cầu bảo hành');
+      }
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+        throw new ConflictException('Đơn hàng vừa thay đổi, vui lòng thử lại');
       }
       throw error;
     }

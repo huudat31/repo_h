@@ -2,6 +2,7 @@ import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, R
 import { AuthGuard } from '@nestjs/passport';
 import { Role } from '@prisma/client';
 import { WarrantyService } from './warranty.service';
+import { RateLimit } from '../security/rate-limit';
 
 type Actor = { user: { id: string; role: Role } };
 
@@ -10,6 +11,7 @@ export class WarrantyController {
   constructor(private readonly warrantyService: WarrantyService) {}
 
   @Get('lookup')
+  @RateLimit({ name: 'warranty-lookup', addressLimit: 180, subject: (request) => request.query.keyword, subjectLimit: 15, windowMs: 60_000 })
   lookup(@Query('keyword') keyword: string) {
     return this.warrantyService.lookup(keyword);
   }

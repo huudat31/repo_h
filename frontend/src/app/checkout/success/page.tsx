@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { StoreSkeleton } from '@/components/StoreState';
 import { useSearchParams } from 'next/navigation';
 import { buttonClass } from '@/components/AddressFields';
 import OrderSummary from '@/components/buyer/OrderSummary';
@@ -105,5 +106,5 @@ function Confirmation() {
 }
 
 export default function CheckoutSuccessPage() {
-  return <Suspense fallback={<p role="status" className="p-10 text-center">Đang tải đơn hàng…</p>}><Confirmation /></Suspense>;
+  return <Suspense fallback={<StoreSkeleton label="Đang tải đơn hàng…" className="max-w-2xl" />}><Confirmation /></Suspense>;
 }

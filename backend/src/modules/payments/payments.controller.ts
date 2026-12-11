@@ -1,10 +1,10 @@
-import { Body, Controller, Get, HttpCode, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Body, Controller, Get, HttpCode, Post, Query, Req, Res, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import { PaymentProvider } from '@prisma/client';
 import { IsEnum, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { Response } from 'express';
 import { OptionalJwtGuard, SessionRequest } from '../auth/auth.guards';
 import { PaymentsService } from './payments.service';
+import { VnpayService } from './vnpay.service';
 
 class CreatePaymentUrlDto {
 
@@ -22,8 +22,12 @@ class CreatePaymentUrlDto {
 
 @Controller('payments')
 export class PaymentsController {
-  constructor(private paymentsService: PaymentsService, private config: ConfigService) {}
+  constructor(private paymentsService: PaymentsService, private vnpayService: VnpayService) {}
 
+  @Get('methods')
+  methods() {
+    return this.paymentsService.methods();
+  }
 
   @Get('bank-details')
   bankDetails() {
@@ -41,8 +45,10 @@ export class PaymentsController {
 
   @Get('vnpay/return')
   async vnpayReturn(@Query() query: Record<string, unknown>, @Res() res: Response) {
+    const storefront = this.vnpayService.storefrontUrl();
+    if (!storefront) throw new ServiceUnavailableException('Chưa cấu hình đường dẫn trở về cửa hàng');
     const order = await this.paymentsService.getVnpayReturn(query);
-    const url = new URL('/checkout/success', this.config.get('NEXT_PUBLIC_APP_URL', 'http://localhost:3000'));
+    const url = new URL('/checkout/success', storefront);
     if (order) url.searchParams.set('orderCode', order.orderCode);
     url.searchParams.set('status', order?.paymentStatus === 'SUCCESS' ? 'success' : 'pending');
     return res.redirect(url.toString());

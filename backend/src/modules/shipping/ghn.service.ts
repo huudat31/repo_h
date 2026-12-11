@@ -23,6 +23,8 @@ export class GhnService {
 
     return axios.create({
       baseURL,
+      timeout: 5000,
+      maxRedirects: 0,
       headers: {
         Token: token,
         ShopId: shopId,
@@ -50,8 +52,8 @@ export class GhnService {
         return response.data.data.total;
       }
       return 35000; // Fallback standard rate
-    } catch (err: any) {
-      this.logger.warn(`GHN Fee calculation fallback used: ${err.message}`);
+    } catch {
+      this.logger.warn('Đang dùng phí dự kiến cho GHN.');
       return 35000; // Fallback VND
     }
   }

@@ -12,7 +12,9 @@
     "start:prod": "node dist/main",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:seed": "ts-node prisma/seed.ts"
+    "prisma:seed": "ts-node prisma/seed.ts",
+    "typecheck": "tsc --noEmit --incremental false",
+    "test": "node --require reflect-metadata --require ts-node/register/transpile-only tests/core.test.cjs"
   },
   "dependencies": {
     "@elastic/elasticsearch": "^8.13.0",

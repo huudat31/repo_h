@@ -5,18 +5,22 @@ import {
   CreateOrderDto, PaymentReferenceDto, RequestOrderDecisionDto, ReturnDecisionDto, StaffOrdersQuery, UpdateOrderStatusDto,
 } from './orders.dto';
 import { OrdersService } from './orders.service';
+import { normalizePhone } from './phone';
+import { RateLimit } from '../security/rate-limit';
 
 @Controller('orders')
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
   @Post('quote')
+  @RateLimit({ name: 'checkout-quote', addressLimit: 360, subject: (request) => normalizePhone(request.body?.recipientPhone), subjectLimit: 60, windowMs: 60_000 })
   quote(@Body() dto: CreateOrderDto) {
     return this.ordersService.quote(dto);
   }
 
   @UseGuards(OptionalJwtGuard)
   @Post()
+  @RateLimit({ name: 'checkout-create', addressLimit: 180, subject: (request) => normalizePhone(request.body?.recipientPhone), subjectLimit: 12, windowMs: 60_000 })
   create(@Body() dto: CreateOrderDto, @Req() req: SessionRequest, @Headers('idempotency-key') key?: string) {
     return this.ordersService.createOrder(dto, req.user, key);
   }
@@ -41,6 +45,7 @@ export class OrdersController {
 
   @UseGuards(OptionalJwtGuard)
   @Get(':code')
+  @RateLimit({ name: 'order-lookup', addressLimit: 180, subject: (request) => request.params.code, subjectLimit: 10, windowMs: 60_000 })
   findByCode(@Param('code') code: string, @Query('phone') phone: string, @Req() req: SessionRequest) {
     return this.ordersService.findByCode(code, phone, req.user);
   }

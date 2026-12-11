@@ -2,16 +2,17 @@ import type { Metadata } from 'next';
 import './globals.css';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { publicSiteUrl } from '@/lib/site-url';
 import ComparisonBar from '@/components/comparison/ComparisonBar';
 
 export const metadata: Metadata = {
-  title: 'TechStore - Thiết Bị Công Nghệ & Điện Gia Dụng Chính Hãng',
+  metadataBase: publicSiteUrl() ?? undefined,
+  title: { default: 'TechStore | Thiết bị gia dụng và điện máy', template: '%s | TechStore' },
   description:
-    'Hệ thống thương mại điện tử công nghệ & điện máy gia dụng cao cấp: Panasonic, Philips, Sunhouse với so sánh sản phẩm, tra cứu bảo hành điện tử, cổng VNPAY/MoMo.',
-  keywords: ['panasonic', 'philips', 'sunhouse', 'inverter', 'so sanh san pham', 'bao hanh dien tu', 'vnpay', 'momo'],
+    'Hệ thống thương mại điện tử công nghệ & điện máy gia dụng cao cấp: Panasonic, Philips, Sunhouse với so sánh sản phẩm, tra cứu bảo hành điện tử.',
   openGraph: {
     title: 'TechStore - Thiết Bị Công Nghệ & Điện Máy Chính Hãng',
-    description: 'Mua sắm thiết bị chính hãng, so sánh thông số trực quan, thanh toán VNPAY/MoMo.',
+    description: 'Mua sắm thiết bị chính hãng, so sánh thông số trực quan và tra cứu bảo hành.',
     type: 'website',
     locale: 'vi_VN',
   },
@@ -24,9 +25,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="vi">
-      <body className="min-h-screen flex flex-col justify-between bg-gray-50 text-slate-800 antialiased pb-12">
+      <body className="min-h-screen flex flex-col bg-store-surface text-store-ink antialiased">
+        <a href="#noi-dung" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:px-4 focus:py-2">Đến nội dung chính</a>
         <Navbar />
-        <main className="flex-1">{children}</main>
+        <main id="noi-dung" className="min-h-[calc(100vh-14rem)] flex-1">{children}</main>
         <ComparisonBar />
         <Footer />
       </body>

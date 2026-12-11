@@ -11,7 +11,8 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   constructor(private configService: ConfigService) {}
 
   onModuleInit() {
-    const host = this.configService.get<string>('REDIS_HOST', 'localhost');
+    const host = this.configService.get<string>('REDIS_HOST');
+    if (!host) return;
     const port = Number(this.configService.get<number>('REDIS_PORT', 6379));
     const password = this.configService.get<string>('REDIS_PASSWORD');
 
@@ -20,6 +21,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
         host,
         port,
         password: password || undefined,
+        connectTimeout: 2000,
+        enableOfflineQueue: false,
+        maxRetriesPerRequest: 1,
         retryStrategy: (times) => {
           if (times > 3) {
             this.logger.warn('Redis reconnection failed after 3 attempts. Operating in memory fallback mode.');
@@ -29,17 +33,17 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      this.client.on('connect', () => {
+      this.client.on('ready', () => {
         this.isConnected = true;
-        this.logger.log(`⚡ Connected to Redis at ${host}:${port}`);
+        this.logger.log('Đã kết nối Redis.');
       });
 
-      this.client.on('error', (err) => {
-        this.isConnected = false;
-        this.logger.warn(`Redis connection error: ${err.message}`);
+      this.client.on('close', () => { this.isConnected = false; });
+      this.client.on('error', () => {
+        this.logger.warn('Kết nối Redis gặp lỗi.');
       });
-    } catch (err: any) {
-      this.logger.warn(`Could not initialize Redis client: ${err.message}`);
+    } catch {
+      this.logger.warn('Không khởi tạo được Redis.');
     }
   }
 
@@ -57,8 +61,8 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     if (!this.isConnected || !this.client) return;
     try {
       await this.client.set(key, JSON.stringify(value), 'EX', ttlSeconds);
-    } catch (err: any) {
-      this.logger.error(`Error setting key ${key} in Redis: ${err.message}`);
+    } catch {
+      this.logger.warn('Không ghi được cache Redis.');
     }
   }
 
@@ -66,8 +70,8 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     if (!this.isConnected || !this.client) return;
     try {
       await this.client.del(key);
-    } catch (err: any) {
-      this.logger.error(`Error deleting key ${key} in Redis: ${err.message}`);
+    } catch {
+      this.logger.warn('Không xóa được cache Redis.');
     }
   }
 
@@ -78,14 +82,29 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       if (keys.length > 0) {
         await this.client.del(...keys);
       }
-    } catch (err: any) {
-      this.logger.error(`Error deleting pattern ${pattern} in Redis: ${err.message}`);
+    } catch {
+      this.logger.warn('Không xóa được nhóm cache Redis.');
+    }
+  }
+
+  async incrementWindow(key: string, windowMs: number): Promise<number | null> {
+    if (!this.isConnected || !this.client) return null;
+    try {
+      const count = await this.client.eval(
+        "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]); end; return count;",
+        1,
+        key,
+        windowMs,
+      );
+      return Number(count);
+    } catch {
+      return null;
     }
   }
 
   async onModuleDestroy() {
     if (this.client) {
-      await this.client.quit();
+      this.client.disconnect();
     }
   }
 }
