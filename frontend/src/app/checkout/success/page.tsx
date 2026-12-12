@@ -2,10 +2,12 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { StoreSkeleton } from '@/components/StoreState';
 import { useSearchParams } from 'next/navigation';
+import { CheckCircle2, Copy } from 'lucide-react';
 import { buttonClass } from '@/components/AddressFields';
 import OrderSummary from '@/components/buyer/OrderSummary';
+import { StoreSkeleton } from '@/components/StoreState';
+import { showToast } from '@/components/ui/ToastProvider';
 import { ApiError, fetchApi } from '@/lib/api';
 import { formatPrice } from '@/lib/formatters';
 import type { BuyerOrder } from '@/lib/orders';
@@ -74,31 +76,90 @@ function Confirmation() {
     }
   }
 
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`Đã sao chép ${label}.`, 'success');
+    } catch {
+      showToast('Không thể sao chép tự động.', 'error');
+    }
+  }
+
   const pending = order && order.paymentStatus !== 'SUCCESS' && order.paymentStatus !== 'REFUNDED' && order.status !== 'CANCELLED';
   return (
-    <div className="mx-auto max-w-2xl px-4 py-9 sm:py-14">
-      <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-5 sm:p-8">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{order ? 'Thông tin đơn hàng' : 'Xác nhận đơn hàng'}</h1>
-        {!code ? <p className="text-sm text-slate-700">Thiếu mã đơn để xem thông tin.</p> : error ? <p role="alert" className="text-sm text-red-700">{error}</p> : !order && <p role="status" className="text-sm text-slate-600">Đang xác thực đơn hàng…</p>}
+    <div className="mx-auto max-w-2xl px-4 py-8 sm:px-6 sm:py-14">
+      <section className="store-panel space-y-6 p-6 sm:p-8">
+        <div className="flex items-start gap-3">
+          {order && (
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-store-success">
+              <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+            </span>
+          )}
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-store-ink">{order ? 'Thông tin đơn hàng' : 'Xác nhận đơn hàng'}</h1>
+            {order && <p className="mt-1 text-sm text-store-muted">Cảm ơn bạn đã đặt hàng tại TechStore.</p>}
+          </div>
+        </div>
+
+        {!code ? (
+          <p className="text-sm text-store-muted">Thiếu mã đơn để xem thông tin.</p>
+        ) : error ? (
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-sm text-store-error">{error}</p>
+        ) : !order && (
+          <p role="status" className="text-sm text-store-muted">Đang xác thực đơn hàng…</p>
+        )}
+
         {order && <OrderSummary order={order} />}
+
         {pending && order.paymentProvider === 'BANK_TRANSFER' && bank && (
-          <div className="space-y-2 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
-            <h2 className="font-semibold text-slate-900">Thông tin chuyển khoản</h2>
-            <p>{bank.bankName} · {bank.accountName} · <span className="font-mono">{bank.accountNumber}</span></p>
-            <p>Số tiền <strong>{formatPrice(order.finalAmount)}</strong></p>
-            <p>Nội dung <strong className="font-mono">{order.orderCode}</strong></p>
-            <p className="text-slate-600">Trạng thái sẽ cập nhật sau khi cửa hàng đối soát.</p>
+          <div className="space-y-2.5 rounded-xl border border-store-primary/20 bg-store-secondary/60 p-4 text-sm">
+            <h2 className="font-semibold text-store-ink">Thông tin chuyển khoản</h2>
+            <p className="text-store-ink">
+              {bank.bankName} · {bank.accountName} ·{' '}
+              <span className="font-mono font-semibold">{bank.accountNumber}</span>
+              <button
+                type="button"
+                onClick={() => void copyText(bank.accountNumber, 'số tài khoản')}
+                aria-label="Sao chép số tài khoản"
+                className="ml-2 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold text-store-primary hover:bg-white"
+              >
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" /> Chép
+              </button>
+            </p>
+            <p className="text-store-ink">Số tiền: <strong className="tabular-nums">{formatPrice(order.finalAmount)}</strong></p>
+            <p className="text-store-ink">
+              Nội dung: <strong className="font-mono">{order.orderCode}</strong>
+              <button
+                type="button"
+                onClick={() => void copyText(order.orderCode, 'nội dung chuyển khoản')}
+                aria-label="Sao chép mã đơn hàng"
+                className="ml-2 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold text-store-primary hover:bg-white"
+              >
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" /> Chép
+              </button>
+            </p>
+            <p className="text-xs text-store-muted">Trạng thái thanh toán sẽ cập nhật sau khi cửa hàng đối soát.</p>
           </div>
         )}
-        {bankLoading && <p role="status" className="text-sm text-slate-600">Đang tải thông tin chuyển khoản…</p>}
+
+        {bankLoading && <p role="status" className="text-sm text-store-muted">Đang tải thông tin chuyển khoản…</p>}
         {pending && ['MOMO', 'VNPAY'].includes(order.paymentProvider) && (
           <button className={buttonClass} disabled={paying} onClick={pay}>{paying ? 'Đang kết nối…' : 'Tiếp tục thanh toán'}</button>
         )}
-        {paymentError && <p role="alert" className="text-sm text-red-700">{paymentError}</p>}
-        <div className="flex flex-wrap items-center gap-4 border-t border-slate-200 pt-4 text-sm">
-          <Link href={code ? `${lookupLink}?orderCode=${encodeURIComponent(code)}` : lookupLink} className="font-semibold text-blue-700 hover:underline">Tra cứu đơn hàng</Link>
-          <Link href="/products" className="font-semibold text-blue-700 hover:underline">Tiếp tục mua sắm</Link>
-          {code && <button onClick={() => setRetries(retries + 1)} className="text-slate-700 underline">Cập nhật trạng thái</button>}
+        {paymentError && <p role="alert" className="text-sm text-store-error">{paymentError}</p>}
+
+        <div className="flex flex-wrap items-center gap-4 border-t border-store-border pt-5 text-sm">
+          <Link href={code ? `${lookupLink}?orderCode=${encodeURIComponent(code)}` : lookupLink} className="store-link">
+            Tra cứu đơn hàng
+          </Link>
+          <Link href="/products" className="store-link">
+            Tiếp tục mua sắm
+          </Link>
+          {code && (
+            <button type="button" onClick={() => setRetries(retries + 1)} className="font-medium text-store-muted underline hover:text-store-ink">
+              Cập nhật trạng thái
+            </button>
+          )}
         </div>
       </section>
     </div>

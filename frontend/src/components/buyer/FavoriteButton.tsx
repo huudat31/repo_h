@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Heart } from 'lucide-react';
+import { showToast } from '@/components/ui/ToastProvider';
 import { ApiError } from '@/lib/api';
 import { getFavorites, setFavorite, subscribeToFavorites } from '@/lib/favorites';
 import { clearSession, getToken, SESSION_EVENT } from '@/lib/session';
@@ -11,7 +12,6 @@ export default function FavoriteButton({ productId }: { productId: string }) {
   const router = useRouter();
   const [selected, setSelected] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
 
   useEffect(() => {
     let request = 0;
@@ -41,16 +41,17 @@ export default function FavoriteButton({ productId }: { productId: string }) {
       return;
     }
     setSaving(true);
-    setMessage('');
     try {
-      await setFavorite(productId, !selected);
-      setSelected(!selected);
+      const next = !selected;
+      await setFavorite(productId, next);
+      setSelected(next);
+      showToast(next ? 'Đã lưu vào sản phẩm yêu thích.' : 'Đã bỏ khỏi sản phẩm yêu thích.', 'info');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         clearSession();
         signIn();
       } else {
-        setMessage('Chưa thể cập nhật yêu thích.');
+        showToast('Chưa thể cập nhật danh sách yêu thích.', 'error');
       }
     } finally {
       setSaving(false);
@@ -59,11 +60,20 @@ export default function FavoriteButton({ productId }: { productId: string }) {
 
   const label = selected ? 'Bỏ yêu thích' : 'Lưu yêu thích';
   return (
-    <div className="relative">
-      <button type="button" title={label} aria-label={label} aria-pressed={selected} onClick={toggle} disabled={saving} className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-rose-300 hover:text-rose-700 disabled:opacity-60">
-        <Heart className={`h-4 w-4 ${selected ? 'fill-rose-600 text-rose-600' : ''}`} aria-hidden="true" />
-      </button>
-      {message && <p role="alert" className="absolute right-0 z-10 mt-1 w-40 rounded-lg border border-red-100 bg-white p-2 text-xs text-red-700 shadow">{message}</p>}
-    </div>
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={selected}
+      onClick={toggle}
+      disabled={saving}
+      className={`grid h-11 w-11 shrink-0 place-items-center rounded-lg border transition-colors duration-150 disabled:opacity-60 ${
+        selected
+          ? 'border-red-200 bg-red-50 text-store-error hover:bg-red-100'
+          : 'border-store-border bg-white text-store-muted hover:border-red-200 hover:bg-red-50/50 hover:text-store-error'
+      }`}
+    >
+      <Heart className={`h-4 w-4 ${selected ? 'fill-current' : ''}`} aria-hidden="true" />
+    </button>
   );
 }

@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Scale, X } from 'lucide-react';
-import { buttonClass } from '@/components/AddressFields';
 import { clearCompare, getCompareList, type CompareProduct } from '@/lib/compare-store';
 
 const hiddenPaths = ['/compare', '/checkout', '/showroom', '/portal', '/admin'];
@@ -23,14 +22,37 @@ export default function ComparisonBar() {
   if (!products.length || hiddenPaths.some((item) => path === item || path.startsWith(item + '/'))) return null;
 
   return (
-    <aside aria-label="Sản phẩm được chọn để so sánh" className="sticky bottom-0 z-30 border-t border-slate-200 bg-white px-4 shadow-[0_-3px_12px_#0f172a12]">
-      <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-2 py-2 sm:px-2">
-        <p className="inline-flex items-center gap-2 text-sm font-semibold"><Scale size={17} aria-hidden="true" /> {products.length}/4 sản phẩm</p>
+    <aside
+      aria-label="Sản phẩm được chọn để so sánh"
+      className="sticky bottom-0 z-30 border-t border-store-border-strong bg-white/95 px-4 shadow-[0_-4px_16px_rgba(24,37,32,0.06)] backdrop-blur-sm"
+    >
+      <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-3 py-2.5 sm:px-2">
+        <div className="flex items-center gap-3">
+          <span className="grid h-9 w-9 place-items-center rounded-lg bg-store-secondary text-store-primary">
+            <Scale className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div>
+            <p className="text-sm font-semibold text-store-ink">So sánh thiết bị ({products.length}/4)</p>
+            <p className="hidden text-xs text-store-muted sm:block">
+              {products.map((item) => item.name).slice(0, 2).join(' · ')}
+              {products.length > 2 ? ` +${products.length - 2}` : ''}
+            </p>
+          </div>
+        </div>
         <div className="flex items-center gap-2">
-          <button type="button" aria-label="Xóa danh sách so sánh" onClick={clearCompare} className="grid h-11 w-11 place-items-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"><X size={18} aria-hidden="true" /></button>
-          {products.length >= 2
-            ? <Link href="/compare" className={`${buttonClass} min-h-11`}>So sánh</Link>
-            : <span className="text-xs text-slate-600">Chọn thêm 1 sản phẩm</span>}
+          <button
+            type="button"
+            aria-label="Xóa danh sách so sánh"
+            onClick={clearCompare}
+            className="grid h-11 w-11 place-items-center rounded-lg border border-store-border-strong text-store-muted transition-colors hover:bg-store-subtle hover:text-store-ink"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+          {products.length >= 2 ? (
+            <Link href="/compare" className="store-button-primary">So sánh ngay</Link>
+          ) : (
+            <span className="rounded-lg bg-store-subtle px-3 py-2 text-xs font-medium text-store-muted">Chọn thêm 1 sản phẩm</span>
+          )}
         </div>
       </div>
     </aside>

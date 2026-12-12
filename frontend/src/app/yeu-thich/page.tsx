@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { buttonClass } from '@/components/AddressFields';
 import ProductCard, { type ProductCardProps } from '@/components/ProductCard';
-import { StoreSkeleton } from '@/components/StoreState';
+import { StoreSkeleton, StoreState } from '@/components/StoreState';
+import Breadcrumb from '@/components/ui/Breadcrumb';
 import { ApiError } from '@/lib/api';
 import { getFavorites, subscribeToFavorites } from '@/lib/favorites';
 import { getToken, SESSION_EVENT } from '@/lib/session';
@@ -43,19 +44,51 @@ export default function FavoritesPage() {
   }, [revision]);
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 md:py-12">
-      <h1 className="text-3xl font-bold tracking-tight text-slate-900">Sản phẩm yêu thích</h1>
-      {loading ? <StoreSkeleton label="Đang tải danh sách yêu thích…" className="max-w-none !p-0" /> : !signedIn ? (
-        <Link href="/tai-khoan?next=/yeu-thich" className={buttonClass}>Đăng nhập để xem yêu thích</Link>
-      ) : error ? <div className="store-panel space-y-3 p-5"><p role="alert" className="text-sm text-store-sale">{error}</p><button type="button" className="store-button-secondary" onClick={() => setRevision((value) => value + 1)}>Thử lại</button></div> : products.length ? (
-        <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
-          {products.map((product) => <ProductCard key={product.id} product={product} />)}
-        </div>
+    <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 md:py-12">
+      <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: 'Sản phẩm yêu thích' }]} />
+
+      <div className="border-b border-store-border pb-5">
+        <p className="store-kicker">Danh sách đã lưu</p>
+        <h1 className="mt-1 text-2xl font-bold tracking-tight text-store-ink sm:text-3xl">Sản phẩm yêu thích</h1>
+      </div>
+
+      {loading ? (
+        <StoreSkeleton label="Đang tải danh sách yêu thích…" className="max-w-none !px-0 !py-2" />
+      ) : !signedIn ? (
+        <StoreState
+          title="Đăng nhập để xem sản phẩm yêu thích"
+          description="Danh sách sản phẩm bạn đã đánh dấu yêu thích sẽ được đồng bộ trên tài khoản cá nhân."
+        >
+          <Link href="/tai-khoan?next=/yeu-thich" className={buttonClass}>
+            Đăng nhập để xem yêu thích
+          </Link>
+        </StoreState>
+      ) : error ? (
+        <StoreState
+          error
+          title="Không thể tải danh sách yêu thích"
+          description={error}
+        >
+          <button type="button" className="store-button-secondary" onClick={() => setRevision((value) => value + 1)}>
+            Thử lại
+          </button>
+        </StoreState>
+      ) : products.length ? (
+        <section aria-label="Danh sách sản phẩm đã lưu">
+          <h2 className="sr-only">Danh sách sản phẩm đã lưu</h2>
+          <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
+            {products.map((product) => <ProductCard key={product.id} product={product} />)}
+          </div>
+        </section>
       ) : (
-        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6">
-          <p className="text-sm text-slate-700">Bạn chưa lưu sản phẩm nào.</p>
-          <Link href="/products" className={buttonClass}>Xem sản phẩm</Link>
-        </div>
+        <StoreState
+          title="Bạn chưa lưu sản phẩm nào"
+          description="Nhấn biểu tượng trái tim trên thẻ sản phẩm để lưu lại thiết bị bạn quan tâm."
+        >
+          <Link href="/products" className={buttonClass}>
+            Xem sản phẩm
+          </Link>
+        </StoreState>
       )}
     </div>
   );

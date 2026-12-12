@@ -3,15 +3,26 @@
 import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Heart, MapPin, Package, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Heart, LogOut, MapPin, Package, ShieldCheck, Trash2 } from 'lucide-react';
 import AddressFields, { buttonClass, EMPTY_ADDRESS, fieldClass } from '@/components/AddressFields';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { StoreSkeleton } from '@/components/StoreState';
+import Breadcrumb from '@/components/ui/Breadcrumb';
+import PasswordInput from '@/components/ui/PasswordInput';
+import StatusBadge from '@/components/ui/StatusBadge';
+import { showToast } from '@/components/ui/ToastProvider';
 import { ApiError, fetchApi } from '@/lib/api';
 import type { Address, AddressFields as AddressInput } from '@/lib/orders';
 import { clearSession, fetchWithSession, getToken, saveSession, SESSION_EVENT, type Session, type SessionUser } from '@/lib/session';
 
 const secondaryButton = 'store-button-secondary';
 const sectionClass = 'store-panel space-y-5 p-5 sm:p-7';
+
+const ROLE_LABELS: Record<SessionUser['role'], string> = {
+  CUSTOMER: 'Khách hàng',
+  STAFF: 'Nhân viên vận hành',
+  ADMIN: 'Quản trị viên',
+};
 
 function AuthForm({ initialRegister, onAuthenticated }: { initialRegister: boolean; onAuthenticated: (user: SessionUser) => void }) {
   const router = useRouter();
@@ -31,6 +42,7 @@ function AuthForm({ initialRegister, onAuthenticated }: { initialRegister: boole
       });
       saveSession(session);
       onAuthenticated(session.user);
+      showToast(register ? 'Tạo tài khoản thành công.' : 'Đăng nhập thành công.', 'success');
       const next = new URLSearchParams(window.location.search).get('next');
       const allowed = session.user.role === 'ADMIN' ? ['/admin', '/portal'] : session.user.role === 'STAFF' ? ['/portal'] : ['/checkout', '/yeu-thich', '/tai-khoan/don-hang'];
       if (next && allowed.includes(next)) router.replace(next);
@@ -43,39 +55,67 @@ function AuthForm({ initialRegister, onAuthenticated }: { initialRegister: boole
   }
 
   return (
-    <div className="mx-auto w-full max-w-md">
+    <div className="mx-auto w-full max-w-md space-y-4">
       <section className={sectionClass}>
-        <h1 className="text-2xl font-bold text-slate-900">{register ? 'Tạo tài khoản' : 'Đăng nhập'}</h1>
+        <div className="space-y-1.5">
+          <p className="store-kicker">Tài khoản TechStore</p>
+          <h1 className="text-2xl font-bold tracking-tight text-store-ink sm:text-3xl">
+            {register ? 'Tạo tài khoản' : 'Đăng nhập'}
+          </h1>
+          <p className="text-sm leading-relaxed text-store-muted">
+            {register
+              ? 'Lưu sổ địa chỉ, theo dõi đơn hàng và quản lý sản phẩm yêu thích.'
+              : 'Đăng nhập để quản lý đơn hàng, địa chỉ giao hàng hoặc truy cập trang vận hành.'}
+          </p>
+        </div>
+
         <form onSubmit={submit} className="space-y-4">
           {register && (
             <>
-              <label className="block space-y-1 text-sm font-medium">
+              <label className="store-label">
                 Họ và tên
                 <input name="fullName" autoComplete="name" className={fieldClass} required maxLength={100} />
               </label>
-              <label className="block space-y-1 text-sm font-medium">
+              <label className="store-label">
                 Số điện thoại (không bắt buộc)
                 <input name="phone" type="tel" autoComplete="tel" className={fieldClass} maxLength={20} />
               </label>
             </>
           )}
-          <label className="block space-y-1 text-sm font-medium">
+          <label className="store-label">
             Email
             <input name="email" type="email" autoComplete="email" className={fieldClass} required maxLength={254} />
           </label>
-          <label className="block space-y-1 text-sm font-medium">
+          <label className="store-label">
             Mật khẩu
-            <input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} className={fieldClass} required minLength={register ? 8 : undefined} />
+            <PasswordInput
+              name="password"
+              autoComplete={register ? 'new-password' : 'current-password'}
+              required
+              minLength={register ? 8 : undefined}
+            />
           </label>
-          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          <button className={`${buttonClass} w-full`} disabled={busy}>{busy ? 'Đang xử lý…' : register ? 'Đăng ký' : 'Đăng nhập'}</button>
+          {error && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-store-error">
+              {error}
+            </p>
+          )}
+          <button className={`${buttonClass} w-full`} disabled={busy}>
+            {busy ? 'Đang xử lý…' : register ? 'Đăng ký' : 'Đăng nhập'}
+          </button>
         </form>
-        <p className="text-sm text-slate-600">
+
+        <div className="border-t border-store-border pt-4 text-sm text-store-muted">
           {register ? 'Đã có tài khoản?' : 'Chưa có tài khoản?'}{' '}
-          <button className="font-semibold text-blue-700 hover:underline" onClick={() => { setRegister(!register); setError(''); }} disabled={busy}>
+          <button
+            type="button"
+            className="font-semibold text-store-primary underline-offset-4 hover:underline"
+            onClick={() => { setRegister(!register); setError(''); }}
+            disabled={busy}
+          >
             {register ? 'Đăng nhập' : 'Đăng ký'}
           </button>
-        </p>
+        </div>
       </section>
     </div>
   );
@@ -102,6 +142,7 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
         body: JSON.stringify({ currentPassword: fields.get('currentPassword'), newPassword }),
       });
       form.reset();
+      showToast('Đã cập nhật mật khẩu. Vui lòng đăng nhập lại.', 'success');
       onChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Không thể cập nhật mật khẩu. Vui lòng thử lại.');
@@ -112,22 +153,34 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
 
   return (
     <section className={sectionClass}>
-      <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900"><ShieldCheck className="h-5 w-5 text-blue-700" /> Đổi mật khẩu</h2>
+      <div className="space-y-1">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-store-ink">
+          <ShieldCheck className="h-5 w-5 text-store-primary" aria-hidden="true" />
+          Đổi mật khẩu
+        </h2>
+        <p className="text-sm text-store-muted">Sử dụng mật khẩu tối thiểu 8 ký tự để bảo vệ tài khoản.</p>
+      </div>
       <form onSubmit={submit} className="grid max-w-lg gap-4">
-        <label className="space-y-1 text-sm font-medium">
+        <label className="store-label">
           Mật khẩu hiện tại
-          <input name="currentPassword" type="password" autoComplete="current-password" className={fieldClass} required />
+          <PasswordInput name="currentPassword" autoComplete="current-password" required />
         </label>
-        <label className="space-y-1 text-sm font-medium">
+        <label className="store-label">
           Mật khẩu mới (ít nhất 8 ký tự)
-          <input name="newPassword" type="password" autoComplete="new-password" className={fieldClass} minLength={8} required />
+          <PasswordInput name="newPassword" autoComplete="new-password" minLength={8} required />
         </label>
-        <label className="space-y-1 text-sm font-medium">
+        <label className="store-label">
           Nhập lại mật khẩu mới
-          <input name="confirmPassword" type="password" autoComplete="new-password" className={fieldClass} minLength={8} required />
+          <PasswordInput name="confirmPassword" autoComplete="new-password" minLength={8} required />
         </label>
-        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-        <button className={`${buttonClass} justify-self-start`} disabled={busy}>{busy ? 'Đang lưu…' : 'Cập nhật mật khẩu'}</button>
+        {error && (
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-store-error">
+            {error}
+          </p>
+        )}
+        <button className={`${buttonClass} justify-self-start`} disabled={busy}>
+          {busy ? 'Đang lưu…' : 'Cập nhật mật khẩu'}
+        </button>
       </form>
     </section>
   );
@@ -136,6 +189,7 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
 function AddressBook() {
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
+  const [deletingAddress, setDeletingAddress] = useState<Address | null>(null);
   const [form, setForm] = useState<AddressInput>(EMPTY_ADDRESS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -168,6 +222,7 @@ function AddressBook() {
         body: JSON.stringify({ recipientName, phone, provinceName, districtName, wardName, detailAddress, isDefault }),
       });
       setEditing(null);
+      showToast(editing ? 'Đã cập nhật địa chỉ giao hàng.' : 'Đã thêm địa chỉ giao hàng.', 'success');
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Không thể lưu địa chỉ.');
@@ -176,12 +231,13 @@ function AddressBook() {
     }
   }
 
-  async function remove(id: string) {
-    if (!window.confirm('Xóa địa chỉ này khỏi sổ địa chỉ?')) return;
+  async function confirmRemove(id: string) {
+    setDeletingAddress(null);
     setBusy(true);
     setError('');
     try {
       await fetchWithSession(`/auth/addresses/${id}`, { method: 'DELETE' });
+      showToast('Đã xóa địa chỉ khỏi sổ địa chỉ.', 'info');
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Không thể xóa địa chỉ.');
@@ -193,42 +249,105 @@ function AddressBook() {
   return (
     <section className={sectionClass}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900"><MapPin className="h-5 w-5 text-blue-700" /> Sổ địa chỉ</h2>
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-store-ink">
+          <MapPin className="h-5 w-5 text-store-primary" aria-hidden="true" />
+          Sổ địa chỉ
+        </h2>
         {editing === null && (
-          <button className={secondaryButton} onClick={() => { setEditing(''); setForm(EMPTY_ADDRESS); }} disabled={busy}>Thêm địa chỉ</button>
+          <button
+            type="button"
+            className={secondaryButton}
+            onClick={() => { setEditing(''); setForm(EMPTY_ADDRESS); }}
+            disabled={busy}
+          >
+            Thêm địa chỉ
+          </button>
         )}
       </div>
-      {error && <p role="alert" className="text-sm text-red-700">{error}{editing === null && <button onClick={load} className="ml-2 underline">Tải lại</button>}</p>}
+
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-store-error">
+          <span>{error}</span>
+          {editing === null && (
+            <button type="button" onClick={load} className="font-semibold underline">
+              Tải lại
+            </button>
+          )}
+        </div>
+      )}
+
       {editing !== null ? (
         <form onSubmit={save} className="space-y-4">
           <AddressFields prefix="account" value={form} onChange={setForm} />
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.isDefault} onChange={(event) => setForm({ ...form, isDefault: event.target.checked })} /> Đặt làm địa chỉ mặc định</label>
-          <div className="flex gap-2">
+          <label className="flex min-h-10 items-center gap-2.5 text-sm text-store-ink">
+            <input
+              type="checkbox"
+              className="h-4 w-4 rounded border-store-border-strong accent-store-primary"
+              checked={form.isDefault}
+              onChange={(event) => setForm({ ...form, isDefault: event.target.checked })}
+            />
+            Đặt làm địa chỉ mặc định
+          </label>
+          <div className="flex flex-wrap gap-2">
             <button className={buttonClass} disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu địa chỉ'}</button>
             <button type="button" className={secondaryButton} disabled={busy} onClick={() => setEditing(null)}>Hủy</button>
           </div>
         </form>
       ) : loading ? (
-        <p role="status" className="text-sm text-slate-600">Đang tải địa chỉ…</p>
+        <div className="space-y-3" role="status" aria-label="Đang tải địa chỉ">
+          <div className="h-24 rounded-xl bg-store-subtle motion-safe:animate-pulse" />
+          <div className="h-24 rounded-xl bg-store-subtle motion-safe:animate-pulse" />
+        </div>
       ) : addresses.length === 0 ? (
-        !error && <p className="text-sm text-slate-600">Chưa có địa chỉ giao hàng đã lưu.</p>
+        !error && (
+          <div className="store-panel-subtle p-5 text-sm text-store-muted">
+            Chưa có địa chỉ giao hàng đã lưu. Thêm địa chỉ để thanh toán nhanh hơn.
+          </div>
+        )
       ) : (
         <ul className="grid gap-3">
           {addresses.map((address) => (
-            <li key={address.id} className="rounded-xl border border-slate-200 p-4">
-              <div className="flex flex-wrap gap-2 text-sm">
-                <strong>{address.recipientName}</strong>
-                <span className="text-slate-600">{address.phone}</span>
-                {address.isDefault && <span className="rounded bg-blue-50 px-2 text-xs leading-5 text-blue-800">Mặc định</span>}
+            <li key={address.id} className="rounded-xl border border-store-border bg-store-bg/60 p-4 transition-colors hover:border-store-border-strong">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <strong className="font-semibold text-store-ink">{address.recipientName}</strong>
+                <span className="text-store-muted tabular-nums">{address.phone}</span>
+                {address.isDefault && <StatusBadge tone="sage">Mặc định</StatusBadge>}
               </div>
-              <p className="mt-1 text-sm text-slate-600">{[address.detailAddress, address.wardName, address.districtName, address.provinceName].filter(Boolean).join(', ')}</p>
-              <div className="mt-3 flex gap-2">
-                <button className={secondaryButton} disabled={busy} onClick={() => { setEditing(address.id); setForm(address); }}>Sửa</button>
-                <button className={secondaryButton} disabled={busy} onClick={() => remove(address.id)}>Xóa</button>
+              <p className="mt-1.5 text-sm leading-relaxed text-store-muted">
+                {[address.detailAddress, address.wardName, address.districtName, address.provinceName].filter(Boolean).join(', ')}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="store-button-secondary min-h-9 px-3 py-1.5 text-xs"
+                  disabled={busy}
+                  onClick={() => { setEditing(address.id); setForm(address); }}
+                >
+                  Sửa
+                </button>
+                <button
+                  type="button"
+                  className="store-button-ghost min-h-9 gap-1.5 px-3 py-1.5 text-xs text-store-error hover:bg-red-50 hover:text-store-error"
+                  disabled={busy}
+                  onClick={() => setDeletingAddress(address)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Xóa
+                </button>
               </div>
             </li>
           ))}
         </ul>
+      )}
+
+      {deletingAddress && (
+        <ConfirmDialog
+          danger
+          title="Xóa địa chỉ giao hàng?"
+          description={`Xóa địa chỉ của ${deletingAddress.recipientName} (${deletingAddress.phone}) khỏi sổ địa chỉ?`}
+          onCancel={() => setDeletingAddress(null)}
+          onConfirm={() => void confirmRemove(deletingAddress.id)}
+        />
       )}
     </section>
   );
@@ -282,10 +401,12 @@ export default function AccountPage() {
   if (verifying) return <StoreSkeleton label="Đang xác thực tài khoản…" className="max-w-md" />;
   if (verificationError) {
     return (
-      <div className="mx-auto max-w-md px-4 py-10">
+      <div className="mx-auto max-w-md px-4 py-10 sm:py-16">
         <section className={sectionClass}>
-          <h1 className="text-2xl font-bold">Chưa thể xác thực tài khoản</h1>
-          <p role="alert" className="text-sm text-store-muted">Kiểm tra kết nối và thử lại.</p>
+          <h1 className="text-2xl font-bold text-store-ink">Chưa thể xác thực tài khoản</h1>
+          <p role="alert" className="text-sm leading-relaxed text-store-muted">
+            Hệ thống tạm thời chưa phản hồi. Kiểm tra kết nối mạng và thử lại.
+          </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={buttonClass} onClick={() => setRevision((value) => value + 1)}>Thử lại</button>
             <button type="button" className={secondaryButton} onClick={() => { clearSession(); setVerificationError(false); }}>Đăng xuất</button>
@@ -297,7 +418,11 @@ export default function AccountPage() {
   if (!user) {
     return (
       <div className="px-4 py-10 sm:py-16">
-        {notice && <p role="status" className="mx-auto mb-3 max-w-md rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
+        {notice && (
+          <p role="status" className="mx-auto mb-4 max-w-md rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900">
+            {notice}
+          </p>
+        )}
         <AuthForm initialRegister={initialRegister} onAuthenticated={setUser} />
       </div>
     );
@@ -305,27 +430,68 @@ export default function AccountPage() {
 
   const isBuyer = user.role === 'CUSTOMER';
   return (
-    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 md:py-12">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900">Tài khoản</h1>
-          <p className="mt-1 text-sm text-slate-600">{user.fullName || user.email} · {user.email}</p>
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 md:py-12">
+      <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: 'Tài khoản' }]} />
+
+      <div className="store-panel flex flex-wrap items-center justify-between gap-4 p-5 sm:p-7">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-store-ink sm:text-3xl">Tài khoản</h1>
+            <StatusBadge tone={isBuyer ? 'sage' : 'accent'}>{ROLE_LABELS[user.role]}</StatusBadge>
+          </div>
+          <p className="text-sm text-store-muted">
+            {user.fullName || user.email} · {user.email}
+          </p>
         </div>
-        <button className={secondaryButton} onClick={() => { clearSession(); setUser(null); router.replace('/tai-khoan'); }}>Đăng xuất</button>
+        <button
+          type="button"
+          className={`${secondaryButton} gap-2`}
+          onClick={() => {
+            clearSession();
+            setUser(null);
+            showToast('Bạn đã đăng xuất.', 'info');
+            router.replace('/tai-khoan');
+          }}
+        >
+          <LogOut className="h-4 w-4" aria-hidden="true" />
+          Đăng xuất
+        </button>
       </div>
+
       <nav className="flex flex-wrap gap-3" aria-label="Tiện ích tài khoản">
         {isBuyer ? (
           <>
-            <Link className={`${secondaryButton} flex items-center gap-2`} href="/tai-khoan/don-hang"><Package className="h-4 w-4" /> Đơn hàng của tôi</Link>
-            <Link className={`${secondaryButton} flex items-center gap-2`} href="/yeu-thich"><Heart className="h-4 w-4" /> Sản phẩm yêu thích</Link>
+            <Link className={`${secondaryButton} gap-2`} href="/tai-khoan/don-hang">
+              <Package className="h-4 w-4 text-store-primary" aria-hidden="true" />
+              Đơn hàng của tôi
+            </Link>
+            <Link className={`${secondaryButton} gap-2`} href="/yeu-thich">
+              <Heart className="h-4 w-4 text-store-primary" aria-hidden="true" />
+              Sản phẩm yêu thích
+            </Link>
           </>
         ) : (
-          <Link className={`${buttonClass} gap-2`} href="/portal">Mở trang vận hành <ArrowRight className="h-4 w-4" /></Link>
+          <>
+            <Link className={`${buttonClass} gap-2`} href="/portal">
+              Mở trang vận hành <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            {user.role === 'ADMIN' && (
+              <Link className={`${secondaryButton} gap-2`} href="/admin">
+                Mở trang quản trị <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            )}
+          </>
         )}
       </nav>
+
       <div className="grid items-start gap-6 lg:grid-cols-2">
         {isBuyer && <AddressBook />}
-        <PasswordForm onChanged={() => { setNotice("Mật khẩu đã đổi. Đăng nhập lại để tiếp tục."); clearSession(); }} />
+        <PasswordForm
+          onChanged={() => {
+            setNotice('Mật khẩu đã đổi. Đăng nhập lại để tiếp tục.');
+            clearSession();
+          }}
+        />
       </div>
     </div>
   );

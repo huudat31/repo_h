@@ -1,5 +1,5 @@
-import { StoreSkeleton } from '@/components/StoreState';
+import { ProductGridSkeleton } from '@/components/StoreState';
 
-export default function LoadingProducts() {
-  return <StoreSkeleton label="Đang tải danh mục sản phẩm…" className="max-w-7xl" />;
+export default function ProductsLoading() {
+  return <ProductGridSkeleton label="Đang tải danh mục sản phẩm…" />;
 }

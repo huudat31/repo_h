@@ -8,7 +8,7 @@ import type { ModelState } from './ModelCanvas';
 
 const ModelCanvas = dynamic(() => import('./ModelCanvas'), { ssr: false });
 
-const buttonClass = 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-50 aria-pressed:border-blue-700 aria-pressed:bg-blue-50 aria-pressed:text-blue-800';
+const buttonClass = 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-store-border-strong bg-white px-2.5 text-sm font-medium text-store-ink transition-colors duration-150 hover:border-store-primary/40 hover:bg-store-secondary/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-store-primary disabled:opacity-50 aria-pressed:border-store-primary aria-pressed:bg-store-secondary aria-pressed:text-store-primary';
 const iconClass = 'h-4 w-4 shrink-0';
 
 export default function ModelViewport({ productName, modelUrl, preview, image }: {
@@ -55,8 +55,8 @@ export default function ModelViewport({ productName, modelUrl, preview, image }:
   }
 
   return (
-    <div ref={fullscreenHost} className={`flex min-w-0 flex-col overflow-hidden border border-slate-200 bg-white ${fullscreen ? 'h-full w-full' : 'rounded-xl'}`}>
-      <div className={`relative bg-slate-100 ${fullscreen ? 'min-h-0 flex-1' : 'aspect-[6/5] min-h-[320px] sm:aspect-[7/5] md:aspect-[8/5]'}`}>
+    <div ref={fullscreenHost} className={`flex min-w-0 flex-col overflow-hidden border border-store-border bg-white ${fullscreen ? 'h-full w-full' : 'rounded-xl'}`}>
+      <div className={`relative bg-store-subtle ${fullscreen ? 'min-h-0 flex-1' : 'aspect-[6/5] min-h-[320px] sm:aspect-[7/5] md:aspect-[8/5]'}`}>
         <ModelCanvas
           key={attempt}
           modelUrl={modelUrl}
@@ -68,18 +68,18 @@ export default function ModelViewport({ productName, modelUrl, preview, image }:
           autoRotate={autoRotate}
         />
         {state.stage !== 'ready' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-auto bg-slate-100 p-5 text-center">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-auto bg-store-subtle p-5 text-center">
             {image && image !== failedImage && (
-              <img src={image} alt={productName} width={320} height={240} decoding="async" onError={() => setFailedImage(image)} className="h-[50%] w-full object-contain" />
+              <img src={image} alt={productName} width={320} height={240} decoding="async" onError={() => setFailedImage(image)} className="h-[50%] w-full object-contain mix-blend-multiply" />
             )}
             {state.stage === 'loading' ? (
-              <div className="space-y-2 text-sm font-medium text-slate-700" role="status">
+              <div className="space-y-2 text-sm font-medium text-store-ink" role="status">
                 <p>Đang tải mô hình 3D{state.progress !== undefined ? ` (${state.progress}%)` : '…'}</p>
-                <progress aria-label="Tiến độ tải mô hình" value={state.progress} max={100} className="h-2 max-w-full accent-blue-700" />
+                <progress aria-label="Tiến độ tải mô hình" value={state.progress} max={100} className="h-2 max-w-full accent-store-primary" />
               </div>
             ) : (
               <>
-                <p role="status" className="max-w-sm text-sm font-medium leading-relaxed text-slate-700">
+                <p role="status" className="max-w-sm text-sm font-medium leading-relaxed text-store-muted">
                   {state.stage === 'unsupported'
                     ? 'Thiết bị hoặc trình duyệt không hỗ trợ WebGL 2 để xem mô hình 3D.'
                     : 'Chưa mở được mô hình 3D.'}
@@ -90,7 +90,7 @@ export default function ModelViewport({ productName, modelUrl, preview, image }:
           </div>
         )}
       </div>
-      <div className="border-t border-slate-200 px-3 py-3 sm:px-4">
+      <div className="border-t border-store-border px-3 py-3 sm:px-4">
         <div className="flex flex-wrap gap-2" role="group" aria-label="Điều khiển góc nhìn 3D">
           <button type="button" className={buttonClass} disabled={!ready} onClick={() => view('closer')} aria-label="Phóng to"><Plus className={iconClass} aria-hidden="true" /></button>
           <button type="button" className={buttonClass} disabled={!ready} onClick={() => view('farther')} aria-label="Thu nhỏ"><Minus className={iconClass} aria-hidden="true" /></button>
@@ -102,9 +102,9 @@ export default function ModelViewport({ productName, modelUrl, preview, image }:
             {fullscreen ? <Minimize className={iconClass} aria-hidden="true" /> : <Maximize className={iconClass} aria-hidden="true" />}
           </button>}
         </div>
-        {isIllustration && <p className="mt-2 text-sm font-medium text-slate-700">Mô hình minh họa cho loại thiết bị</p>}
-        {ready && <p className="mt-2 text-xs leading-5 text-slate-600">Kéo để xoay, cuộn hoặc chụm hai ngón tay để thu phóng.</p>}
-        {fullscreenError && <p className="mt-2 text-sm text-slate-700" role="status">Không mở được chế độ toàn màn hình.</p>}
+        {isIllustration && <p className="mt-2 text-xs font-semibold text-store-ink">Mô hình minh họa cho loại thiết bị</p>}
+        {ready && <p className="mt-1 text-xs leading-5 text-store-muted">Kéo để xoay, cuộn hoặc chụm hai ngón tay để thu phóng.</p>}
+        {fullscreenError && <p className="mt-2 text-sm text-store-muted" role="status">Không mở được chế độ toàn màn hình.</p>}
       </div>
     </div>
   );

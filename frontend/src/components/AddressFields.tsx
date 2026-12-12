@@ -11,7 +11,7 @@ const fields = [
   { key: 'recipientName', label: 'Họ tên người nhận', autoComplete: 'name', maxLength: 100 },
   { key: 'phone', label: 'Số điện thoại', autoComplete: 'tel', maxLength: 20 },
   { key: 'provinceName', label: 'Tỉnh / Thành phố', autoComplete: 'address-level1', maxLength: 100 },
-  { key: 'districtName', label: 'Quận / Huyện (nếu có)', autoComplete: 'address-level2', maxLength: 100 },
+  { key: 'districtName', label: 'Quận / Huyện (không bắt buộc)', autoComplete: 'address-level2', maxLength: 100 },
   { key: 'wardName', label: 'Phường / Xã', autoComplete: 'address-level3', maxLength: 100 },
   { key: 'detailAddress', label: 'Số nhà và tên đường', autoComplete: 'street-address', maxLength: 200 },
 ] as const;
@@ -26,7 +26,7 @@ export default function AddressFields({
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       {fields.map(({ key, label, autoComplete, maxLength }) => (
-        <label key={key} htmlFor={`${prefix}-${key}`} className="space-y-1 text-sm font-medium text-slate-700">
+        <label key={key} htmlFor={`${prefix}-${key}`} className="store-label">
           <span>{label}</span>
           <input
             id={`${prefix}-${key}`}

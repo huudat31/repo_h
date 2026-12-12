@@ -1,10 +1,11 @@
 import { cache } from 'react';
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import ProductCard, { type ProductCardProps } from '@/components/ProductCard';
 import Product360Viewer from '@/components/product-detail/Product360Viewer';
 import ReviewsSection, { type ReviewItem } from '@/components/product-detail/ReviewsSection';
+import { StoreState } from '@/components/StoreState';
+import Breadcrumb from '@/components/ui/Breadcrumb';
 import { ApiError, fetchApi } from '@/lib/api';
 import DetailActions, { type DetailProduct } from './DetailActions';
 
@@ -39,30 +40,49 @@ export default async function ProductDetailPage({ params }: { params: { slug: st
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) notFound();
     return (
-      <div className="mx-auto max-w-xl space-y-3 px-4 py-12">
-        <h1 className="text-2xl font-bold">Chưa tải được sản phẩm</h1>
-        <p role="alert" className="text-sm text-slate-700">Vui lòng thử lại sau ít phút.</p>
-        <a href={`/products/${encodeURIComponent(params.slug)}`} className="font-medium text-blue-700 underline">Tải lại</a>
+      <div className="mx-auto max-w-xl px-4 py-12 sm:px-6">
+        <StoreState title="Chưa tải được sản phẩm" description="Kết nối tới dữ liệu sản phẩm đang tạm gián đoạn. Vui lòng thử lại sau ít phút." error>
+          <a href={`/products/${encodeURIComponent(params.slug)}`} className="store-button-primary">Tải lại</a>
+        </StoreState>
       </div>
     );
   }
 
+  const breadcrumbItems = [
+    { label: 'Trang chủ', href: '/' },
+    { label: 'Sản phẩm', href: '/products' },
+    ...(product.categoryId && product.category
+      ? [{ label: product.category.name, href: `/products?categoryId=${encodeURIComponent(product.categoryId)}` }]
+      : []),
+    { label: product.name },
+  ];
+
   return (
-    <div className="mx-auto max-w-7xl space-y-8 px-4 py-6 md:py-8">
-      <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600">
-        <Link href="/" className="hover:underline">Trang chủ</Link><span aria-hidden="true">/</span>
-        <Link href="/products" className="hover:underline">Sản phẩm</Link>
-        {product.categoryId && product.category && <><span aria-hidden="true">/</span><Link href={`/products?categoryId=${encodeURIComponent(product.categoryId)}`} className="hover:underline">{product.category.name}</Link></>}
-      </nav>
-      <div className="grid items-start gap-7 lg:grid-cols-2 lg:gap-10">
-        <Product360Viewer images={product.images ?? []} media360Urls={product.media360Urls ?? []} videoUrl={product.videoUrl} model3dUrl={product.model3dUrl} productName={product.name} />
+    <div className="mx-auto max-w-7xl space-y-10 px-4 py-6 sm:px-6 md:py-10">
+      <Breadcrumb items={breadcrumbItems} />
+
+      <div className="grid items-start gap-8 lg:grid-cols-[1.05fr_1fr] lg:gap-12">
+        <div className="lg:sticky lg:top-32">
+          <Product360Viewer
+            images={product.images ?? []}
+            media360Urls={product.media360Urls ?? []}
+            videoUrl={product.videoUrl}
+            model3dUrl={product.model3dUrl}
+            productName={product.name}
+          />
+        </div>
         <DetailActions product={product} />
       </div>
+
       <ReviewsSection productId={product.id} productSlug={product.slug} reviews={product.reviews ?? []} />
+
       {Boolean(product.crossSells?.length) && (
         <section className="space-y-4">
-          <h2 className="text-xl font-bold">Phụ kiện phù hợp</h2>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <div>
+            <p className="store-kicker">Gợi ý mua kèm</p>
+            <h2 className="mt-1 text-xl font-bold tracking-tight text-store-ink sm:text-2xl">Phụ kiện phù hợp</h2>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
             {product.crossSells?.map((item) => <ProductCard key={item.id} product={item} />)}
           </div>
         </section>

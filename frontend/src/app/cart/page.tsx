@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import { StoreSkeleton } from '@/components/StoreState';
+import Breadcrumb from '@/components/ui/Breadcrumb';
+import { showToast } from '@/components/ui/ToastProvider';
 import type { DetailProduct } from '@/app/products/[slug]/DetailActions';
 import { ApiError, fetchApi } from '@/lib/api';
 import { getCart, MAX_CART_QUANTITY, removeFromCart, updateQuantity, type CartItem } from '@/lib/cart-store';
@@ -63,12 +65,20 @@ export default function CartPage() {
   }, [listingKey, revision]);
 
   if (!cart) return <StoreSkeleton label="Đang tải giỏ hàng…" />;
+
   if (!cart.length) {
     return (
-      <div className="mx-auto max-w-lg space-y-4 px-4 py-16 text-center">
-        <ShoppingBag size={35} className="mx-auto text-store-primary" aria-hidden="true" />
-        <h1 className="text-2xl font-bold">Giỏ hàng của bạn đang trống</h1>
-        <Link href="/products" className="store-button-primary">Khám phá sản phẩm <ArrowRight size={17} aria-hidden="true" /></Link>
+      <div className="mx-auto max-w-lg px-4 py-16 sm:px-6 sm:py-24">
+        <div className="store-panel flex flex-col items-center space-y-4 p-8 text-center">
+          <span className="grid h-14 w-14 place-items-center rounded-2xl bg-store-secondary text-store-primary">
+            <ShoppingBag className="h-7 w-7" aria-hidden="true" />
+          </span>
+          <h1 className="text-2xl font-bold tracking-tight text-store-ink">Giỏ hàng của bạn đang trống</h1>
+          <p className="text-sm text-store-muted">Hãy chọn thiết bị phù hợp từ danh mục để bắt đầu đặt hàng.</p>
+          <Link href="/products" className="store-button-primary">
+            Khám phá sản phẩm <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
+        </div>
       </div>
     );
   }
@@ -82,43 +92,109 @@ export default function CartPage() {
   const units = lines.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5 px-4 py-7 sm:py-10">
-      <h1 className="text-3xl font-bold tracking-tight">Giỏ hàng</h1>
-      {waiting && <p className="text-sm text-store-muted" role="status">Đang kiểm tra giá và tồn kho…</p>}
-      {failed && <p className="text-sm text-store-muted" role="status">Chưa xác minh được giá và tồn kho của một số sản phẩm. <button type="button" className="min-h-11 font-semibold text-store-primary underline" onClick={() => setRevision((value) => value + 1)}>Thử lại</button></p>}
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-10">
+      <div className="space-y-2">
+        <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: 'Giỏ hàng' }]} />
+        <h1 className="text-2xl font-bold tracking-tight text-store-ink sm:text-3xl">Giỏ hàng</h1>
+      </div>
+
+      {waiting && (
+        <p className="text-sm text-store-muted" role="status">Đang kiểm tra giá và tồn kho mới nhất…</p>
+      )}
+      {failed && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+          Chưa xác minh được giá và tồn kho của một số sản phẩm.{' '}
+          <button type="button" className="font-semibold text-store-primary underline" onClick={() => setRevision((value) => value + 1)}>
+            Thử lại
+          </button>
+        </div>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_23rem]">
         <ul className="space-y-3">
           {lines.map((item) => (
-            <li key={item.id} className="store-panel flex flex-wrap items-center justify-between gap-3 p-4">
-              <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-3">
-                {item.image && <img src={item.image} alt="" loading="lazy" className="h-16 w-16 shrink-0 rounded-lg bg-slate-50 object-contain" />}
-                <div className="min-w-0">
-                  {item.missing
-                    ? <span className="break-words text-sm font-semibold">{item.name}</span>
-                    : <Link href={`/products/${encodeURIComponent(item.slug)}`} className="break-words text-sm font-semibold hover:underline">{item.name}</Link>}
-                  <p className="mt-1 text-sm font-semibold text-store-sale">{formatPrice(item.price)}</p>
-                  {(item.missing || (item.stock != null && item.quantity > item.stock)) && <p className="text-xs text-store-sale">{item.missing ? 'Sản phẩm hoặc phiên bản không còn bán.' : item.stock === 0 ? 'Sản phẩm đã hết hàng.' : `Chỉ còn ${item.stock} sản phẩm.`}</p>}
+            <li key={item.id} className="store-panel flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
+              <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-4">
+                {item.image && (
+                  <div className="grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-lg bg-store-subtle p-1.5">
+                    <img src={item.image} alt="" loading="lazy" className="h-full w-full object-contain mix-blend-multiply" />
+                  </div>
+                )}
+                <div className="min-w-0 space-y-1">
+                  {item.missing ? (
+                    <span className="block break-words text-sm font-semibold text-store-ink">{item.name}</span>
+                  ) : (
+                    <Link href={`/products/${encodeURIComponent(item.slug)}`} className="block break-words text-sm font-semibold text-store-ink transition-colors hover:text-store-primary hover:underline">
+                      {item.name}
+                    </Link>
+                  )}
+                  <p className="text-sm font-semibold tabular-nums text-store-ink">{formatPrice(item.price)}</p>
+                  <p className="text-xs tabular-nums text-store-muted">
+                    Thành tiền: <strong className="text-store-ink">{formatPrice(item.price * item.quantity)}</strong>
+                  </p>
+                  {(item.missing || (item.stock != null && item.quantity > item.stock)) && (
+                    <p className="text-xs font-medium text-store-error">
+                      {item.missing ? 'Sản phẩm hoặc phiên bản không còn bán.' : item.stock === 0 ? 'Sản phẩm đã hết hàng.' : `Chỉ còn ${item.stock} sản phẩm.`}
+                    </p>
+                  )}
                 </div>
               </div>
+
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center rounded-lg border border-store-border">
-                  <button type="button" aria-label={`Giảm số lượng ${item.name}`} disabled={item.quantity <= 1} onClick={() => updateQuantity(item.id, item.quantity - 1)} className="grid h-11 w-11 place-items-center hover:bg-slate-50 disabled:opacity-50"><Minus size={16} aria-hidden="true" /></button>
-                  <output className="min-w-7 text-center text-sm tabular-nums">{item.quantity}</output>
-                  <button type="button" aria-label={`Tăng số lượng ${item.name}`} disabled={item.missing || item.quantity >= Math.min(item.stock ?? MAX_CART_QUANTITY, MAX_CART_QUANTITY)} onClick={() => updateQuantity(item.id, item.quantity + 1)} className="grid h-11 w-11 place-items-center hover:bg-slate-50 disabled:opacity-50"><Plus size={16} aria-hidden="true" /></button>
+                <div className="flex items-center overflow-hidden rounded-lg border border-store-border-strong bg-white">
+                  <button
+                    type="button"
+                    aria-label={`Giảm số lượng ${item.name}`}
+                    disabled={item.quantity <= 1}
+                    onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                    className="grid h-11 w-11 place-items-center text-store-ink hover:bg-store-subtle disabled:opacity-45"
+                  >
+                    <Minus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <output className="min-w-9 text-center text-sm font-semibold tabular-nums text-store-ink">{item.quantity}</output>
+                  <button
+                    type="button"
+                    aria-label={`Tăng số lượng ${item.name}`}
+                    disabled={item.missing || item.quantity >= Math.min(item.stock ?? MAX_CART_QUANTITY, MAX_CART_QUANTITY)}
+                    onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                    className="grid h-11 w-11 place-items-center text-store-ink hover:bg-store-subtle disabled:opacity-45"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                  </button>
                 </div>
-                <button type="button" aria-label={`Xóa ${item.name} khỏi giỏ hàng`} onClick={() => removeFromCart(item.id)} className="grid h-11 w-11 place-items-center rounded-lg text-store-muted hover:bg-red-50 hover:text-store-sale"><Trash2 size={18} aria-hidden="true" /></button>
+                <button
+                  type="button"
+                  aria-label={`Xóa ${item.name} khỏi giỏ hàng`}
+                  onClick={() => {
+                    removeFromCart(item.id);
+                    showToast('Đã xóa sản phẩm khỏi giỏ hàng.', 'info');
+                  }}
+                  className="grid h-11 w-11 place-items-center rounded-lg text-store-muted transition-colors hover:bg-red-50 hover:text-store-error"
+                >
+                  <Trash2 className="h-[18px] w-[18px]" aria-hidden="true" />
+                </button>
               </div>
             </li>
           ))}
         </ul>
-        <section className="store-panel h-fit space-y-4 p-5">
-          <h2 className="font-semibold">Tóm tắt đơn hàng</h2>
-          <p className="flex justify-between gap-3 text-sm"><span>Tạm tính ({units} món)</span><strong className="tabular-nums">{formatPrice(total)}</strong></p>
-          <p className="text-sm text-store-muted">Giá và phí giao hàng được xác nhận ở bước thanh toán.</p>
+
+        <section className="store-panel h-fit space-y-4 p-5 sm:p-6 lg:sticky lg:top-32">
+          <h2 className="text-base font-semibold text-store-ink">Tóm tắt đơn hàng</h2>
+          <div className="space-y-2 border-y border-store-border py-4 text-sm">
+            <p className="flex justify-between gap-3">
+              <span className="text-store-muted">Tạm tính ({units} món)</span>
+              <strong className="text-base font-bold tabular-nums text-store-ink">{formatPrice(total)}</strong>
+            </p>
+            <p className="text-xs leading-relaxed text-store-muted">Giá cuối cùng, giảm giá và phí giao hàng được xác nhận ở bước thanh toán.</p>
+          </div>
           {invalid ? (
-            <p role="alert" className="text-sm text-store-sale">Điều chỉnh số lượng hoặc bỏ mục không còn hàng để tiếp tục.</p>
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-store-error">
+              Điều chỉnh số lượng hoặc bỏ mục không còn hàng để tiếp tục.
+            </p>
           ) : (
-            <Link href="/checkout" className="store-button-primary w-full">Tiếp tục thanh toán <ArrowRight size={17} aria-hidden="true" /></Link>
+            <Link href="/checkout" className="store-button-primary w-full">
+              Tiếp tục thanh toán <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
           )}
           <Link href="/products" className="store-button-secondary w-full">Tiếp tục mua sắm</Link>
         </section>

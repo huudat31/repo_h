@@ -7,7 +7,7 @@ import { getProductModelUrl } from '@/components/3d/model-url';
 
 const Product3DCanvasViewer = dynamic(() => import('@/components/3d/Product3DCanvasViewer'), {
   ssr: false,
-  loading: () => <p role="status" className="p-10 text-center text-sm">Đang mở mô hình 3D…</p>,
+  loading: () => <p role="status" className="p-10 text-center text-sm text-store-muted">Đang mở mô hình 3D…</p>,
 });
 
 type Mode = 'gallery' | '360' | '3d' | 'video';
@@ -55,15 +55,30 @@ export default function Product360Viewer({ images, media360Urls = [], videoUrl, 
 
   return (
     <div className="space-y-3">
-      <nav aria-label="Nội dung đa phương tiện" className="flex flex-wrap gap-2">
-        {modes.map(({ value, title }) => (
-          <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${mode === value ? 'border-blue-700 bg-blue-700 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400'}`}>
-            {title}
-          </button>
-        ))}
-      </nav>
-      {mode === '3d' && modelUrl ? <Product3DCanvasViewer modelUrl={modelUrl} productName={productName} image={images[0]} /> : (
-        <div className="relative grid aspect-[5/4] w-full place-items-center overflow-hidden rounded-2xl border border-slate-200 bg-white">
+      {modes.length > 1 && (
+        <nav aria-label="Nội dung đa phương tiện" className="flex flex-wrap gap-2">
+          {modes.map(({ value, title }) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setMode(value)}
+              aria-pressed={mode === value}
+              className={`min-h-10 rounded-lg border px-3.5 py-1.5 text-sm font-semibold transition-colors duration-150 ${
+                mode === value
+                  ? 'border-store-primary bg-store-primary text-white'
+                  : 'border-store-border bg-white text-store-ink hover:border-store-primary/40 hover:bg-store-secondary/60'
+              }`}
+            >
+              {title}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {mode === '3d' && modelUrl ? (
+        <Product3DCanvasViewer modelUrl={modelUrl} productName={productName} image={images[0]} />
+      ) : (
+        <div className="relative grid aspect-[5/4] w-full place-items-center overflow-hidden rounded-2xl border border-store-border bg-store-subtle">
           {mode === 'video' && embed ? (
             <iframe src={embed} title={`Video về ${productName}`} allowFullScreen className="absolute inset-0 h-full w-full" />
           ) : image && failedImage !== image ? (
@@ -80,22 +95,40 @@ export default function Product360Viewer({ images, media360Urls = [], videoUrl, 
                   start.current = null;
                 }
               }}
-              className="absolute inset-0 h-full w-full object-contain p-3"
+              className="absolute inset-0 h-full w-full object-contain p-5 mix-blend-multiply sm:p-7"
             />
-          ) : <p className="flex items-center gap-2 text-sm text-slate-600"><ImageOff className="h-5 w-5" /> Chưa tải được hình ảnh</p>}
+          ) : (
+            <p className="flex items-center gap-2 text-sm text-store-muted">
+              <ImageOff className="h-5 w-5" aria-hidden="true" /> Chưa tải được hình ảnh
+            </p>
+          )}
           {mode === '360' && (
             <div className="absolute inset-x-3 bottom-3 flex justify-between">
-              <button type="button" onClick={() => moveFrame(-1)} aria-label="Góc ảnh trước" className="rounded-lg border bg-white p-2"><ChevronLeft className="h-5 w-5" /></button>
-              <button type="button" onClick={() => moveFrame(1)} aria-label="Góc ảnh sau" className="rounded-lg border bg-white p-2"><ChevronRight className="h-5 w-5" /></button>
+              <button type="button" onClick={() => moveFrame(-1)} aria-label="Góc ảnh trước" className="grid h-11 w-11 place-items-center rounded-lg border border-store-border bg-white text-store-ink hover:bg-store-secondary">
+                <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+              </button>
+              <button type="button" onClick={() => moveFrame(1)} aria-label="Góc ảnh sau" className="grid h-11 w-11 place-items-center rounded-lg border border-store-border bg-white text-store-ink hover:bg-store-secondary">
+                <ChevronRight className="h-5 w-5" aria-hidden="true" />
+              </button>
             </div>
           )}
         </div>
       )}
+
       {mode === 'gallery' && images.length > 1 && (
-        <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Ảnh sản phẩm">
+        <div className="flex gap-2.5 overflow-x-auto pb-1" aria-label="Ảnh sản phẩm">
           {images.map((item, index) => (
-            <button key={`${item}-${index}`} type="button" aria-label={`Ảnh ${index + 1}`} aria-pressed={imageIndex === index} onClick={() => setImageIndex(index)} className={`h-16 w-16 shrink-0 overflow-hidden rounded-lg border bg-white p-1 ${imageIndex === index ? 'border-blue-700 ring-1 ring-blue-600' : 'border-slate-200'}`}>
-              <img src={item} alt="" className="h-full w-full object-contain" loading="lazy" />
+            <button
+              key={`${item}-${index}`}
+              type="button"
+              aria-label={`Ảnh ${index + 1}`}
+              aria-pressed={imageIndex === index}
+              onClick={() => setImageIndex(index)}
+              className={`h-16 w-16 shrink-0 overflow-hidden rounded-lg border bg-store-subtle p-1 transition-colors ${
+                imageIndex === index ? 'border-store-primary ring-2 ring-store-primary/20' : 'border-store-border hover:border-store-primary/40'
+              }`}
+            >
+              <img src={item} alt="" className="h-full w-full object-contain mix-blend-multiply" loading="lazy" />
             </button>
           ))}
         </div>

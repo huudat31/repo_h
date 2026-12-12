@@ -2,10 +2,12 @@
 
 import { FormEvent, Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { StoreSkeleton } from '@/components/StoreState';
 import { useSearchParams } from 'next/navigation';
+import { Search } from 'lucide-react';
 import { buttonClass, fieldClass } from '@/components/AddressFields';
+import { StoreSkeleton } from '@/components/StoreState';
 import OrderSummary from '@/components/buyer/OrderSummary';
+import Breadcrumb from '@/components/ui/Breadcrumb';
 import { ApiError } from '@/lib/api';
 import type { BuyerOrder } from '@/lib/orders';
 import { fetchWithSession, getToken } from '@/lib/session';
@@ -42,25 +44,68 @@ function Tracking() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 px-4 py-8 md:py-12">
-      <header>
-        <h1 className="text-3xl font-bold tracking-tight text-slate-900">Tra cứu đơn hàng</h1>
-        <p className="mt-1 text-sm text-slate-600">Bạn có thể tìm đơn bằng mã đơn hàng và số điện thoại nhận hàng.</p>
-      </header>
-      <form onSubmit={track} className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2">
-        <label className="space-y-1 text-sm font-medium">
+    <div className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-6 md:py-12">
+      <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: 'Tra cứu đơn hàng' }]} />
+
+      <div className="space-y-1.5">
+        <p className="store-kicker">Theo dõi giao hàng</p>
+        <h1 className="text-2xl font-bold tracking-tight text-store-ink sm:text-3xl">Tra cứu đơn hàng</h1>
+        <p className="text-sm leading-relaxed text-store-muted">
+          Nhập mã đơn hàng và số điện thoại nhận hàng để xem trạng thái xử lý mới nhất.
+        </p>
+      </div>
+
+      <form onSubmit={track} className="store-panel grid gap-4 p-5 sm:grid-cols-2 sm:p-6">
+        <label className="store-label">
           Mã đơn hàng
-          <input className={fieldClass} maxLength={40} value={code} onChange={(event) => setCode(event.target.value)} required />
+          <input
+            className={fieldClass}
+            maxLength={40}
+            placeholder="Ví dụ: TS-2026..."
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            required
+          />
         </label>
-        <label className="space-y-1 text-sm font-medium">
+        <label className="store-label">
           Số điện thoại nhận hàng{hasSession ? ' (đơn khách)' : ''}
-          <input className={fieldClass} type="tel" autoComplete="tel" maxLength={20} value={phone} onChange={(event) => setPhone(event.target.value)} required={!hasSession} />
+          <input
+            className={fieldClass}
+            type="tel"
+            autoComplete="tel"
+            maxLength={20}
+            value={phone}
+            onChange={(event) => setPhone(event.target.value)}
+            required={!hasSession}
+          />
         </label>
-        <button className={`${buttonClass} justify-self-start`} disabled={loading}>{loading ? 'Đang tra cứu…' : 'Tra cứu'}</button>
-        {error && <p role="alert" className="text-sm text-red-700 sm:col-span-2">{error}</p>}
+        <div className="sm:col-span-2">
+          <button className={`${buttonClass} gap-2`} disabled={loading}>
+            <Search className="h-4 w-4" aria-hidden="true" />
+            {loading ? 'Đang tra cứu…' : 'Tra cứu'}
+          </button>
+        </div>
+        {error && (
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-store-error sm:col-span-2">
+            {error}
+          </p>
+        )}
       </form>
-      {order && <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7"><OrderSummary order={order} /></section>}
-      {hasSession && <Link href="/tai-khoan/don-hang" className="text-sm font-semibold text-blue-700 hover:underline">Đơn hàng của tôi</Link>}
+
+      {order && (
+        <section className="store-panel p-5 sm:p-7">
+          <OrderSummary order={order} />
+        </section>
+      )}
+
+      {hasSession && (
+        <p className="text-sm text-store-muted">
+          Bạn đã đăng nhập?{' '}
+          <Link href="/tai-khoan/don-hang" className="store-link">
+            Xem tất cả đơn hàng của tôi
+          </Link>
+        </p>
+      )}
     </div>
   );
 }
