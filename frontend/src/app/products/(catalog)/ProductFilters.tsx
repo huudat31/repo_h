@@ -7,12 +7,13 @@ import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { fieldClass } from '@/components/AddressFields';
 
 export type Facets = {
-  brands: { name: string; slug: string }[];
-  categories: { id: string; name: string }[];
+  brands: { name: string; slug: string; count?: number }[];
+  categories: { id: string; name: string; parentId?: string | null }[];
 };
 
 const sortOptions = [
   ['newest', 'Mới nhất'],
+  ['best_selling', 'Bán chạy nhất'],
   ['price_asc', 'Giá thấp đến cao'],
   ['price_desc', 'Giá cao đến thấp'],
   ['rating_desc', 'Đánh giá cao nhất'],
@@ -111,7 +112,25 @@ export default function ProductFilters({ initial, facets }: { initial: Record<st
             <span>Danh mục</span>
             <select name="categoryId" defaultValue={initial.categoryId ?? ''} className={fieldClass} disabled={!facets}>
               <option value="">Tất cả danh mục</option>
-              {facets?.categories.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+              {(() => {
+                const list = facets?.categories ?? [];
+                const top = list.filter((c) => !c.parentId);
+                const childrenByParent = new Map<string, typeof list>();
+                for (const c of list) {
+                  if (c.parentId) {
+                    const group = childrenByParent.get(c.parentId) ?? [];
+                    group.push(c);
+                    childrenByParent.set(c.parentId, group);
+                  }
+                }
+                if (!top.length) return list.map(({ id, name }) => <option key={id} value={id}>{name}</option>);
+                return top.flatMap((parent) => [
+                  <option key={parent.id} value={parent.id}>{parent.name}</option>,
+                  ...(childrenByParent.get(parent.id) ?? []).map((child) => (
+                    <option key={child.id} value={child.id}>— {child.name}</option>
+                  )),
+                ]);
+              })()}
             </select>
           </label>
           <label className="store-label">
@@ -152,6 +171,16 @@ export default function ProductFilters({ initial, facets }: { initial: Record<st
               <option value="4">Từ 4 sao</option>
               <option value="5">5 sao</option>
             </select>
+          </label>
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-store-ink">
+            <input
+              type="checkbox"
+              name="onSale"
+              value="true"
+              defaultChecked={initial.onSale === 'true'}
+              className="h-4 w-4 accent-store-primary"
+            />
+            <span>Đang giảm giá / Ưu đãi</span>
           </label>
           <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-store-ink">
             <input

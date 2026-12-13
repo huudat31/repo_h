@@ -1,5 +1,6 @@
 import { PrismaClient, Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import { seedHouseholdCatalog } from './seed-household-catalog';
 
 const prisma = new PrismaClient();
 const obsoleteEcovacsImages = [
@@ -745,6 +746,10 @@ async function main() {
         },
       });
     }
+  }
+
+  if (process.env.SEED_HOUSEHOLD_CATALOG === '1') {
+    await seedHouseholdCatalog(prisma);
   }
 
   console.log('✅ Seeding completed with household & electronic appliances, reviews, addons, vouchers & warranty records!');

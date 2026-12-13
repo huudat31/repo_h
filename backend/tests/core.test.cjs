@@ -39,6 +39,11 @@ test('list query treats empty values as absent and rejects duplicate or invalid 
   const invalid = plainToInstance(ListProductsQueryDto, { minPrice: ['1', '2'], sort: 'invalid', limit: '101' });
   const errors = await validate(invalid);
   assert.deepEqual(errors.map(({ property }) => property).sort(), ['limit', 'minPrice', 'sort']);
+
+  const commercial = plainToInstance(ListProductsQueryDto, { sort: 'best_selling', onSale: 'true' });
+  assert.deepEqual(await validate(commercial), []);
+  assert.equal(commercial.sort, 'best_selling');
+  assert.equal(commercial.onSale, true);
 });
 
 test('catalog pricing applies sale and inventory information to the selected page', async () => {

@@ -1,7 +1,7 @@
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 
-export const productSorts = ['newest', 'price_asc', 'price_desc', 'rating_desc'] as const;
+export const productSorts = ['newest', 'price_asc', 'price_desc', 'rating_desc', 'best_selling'] as const;
 export type ProductSort = typeof productSorts[number];
 
 const optionalText = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() || undefined : value;
@@ -43,6 +43,11 @@ export class ListProductsQueryDto extends CatalogScopeQueryDto {
   @IsOptional()
   @IsBoolean()
   hasInverter?: boolean;
+
+  @Transform(optionalBoolean)
+  @IsOptional()
+  @IsBoolean()
+  onSale?: boolean;
 
   @Transform(optionalNumber)
   @IsOptional()

@@ -10,6 +10,7 @@ import { getStoredUser, SESSION_EVENT } from '@/lib/session';
 
 const primaryNav = [
   { href: '/products', label: 'Sản phẩm' },
+  { href: '/products?onSale=true', label: 'Ưu đãi' },
   { href: '/tra-cuu-don-hang', label: 'Tra cứu đơn' },
   { href: '/tra-cuu-bao-hanh', label: 'Bảo hành' },
   { href: '/showroom', label: 'Showroom 3D' },

@@ -13,6 +13,7 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "ts-node prisma/seed.ts",
+    "prisma:seed:household": "ts-node prisma/seed-household-catalog.ts",
     "typecheck": "tsc --noEmit --incremental false",
     "test": "node --require reflect-metadata --require ts-node/register/transpile-only tests/core.test.cjs"
   },

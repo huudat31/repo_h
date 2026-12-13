@@ -106,7 +106,7 @@ export default function DetailActions({ product }: { product: DetailProduct }) {
         <div role="status" className="pt-0.5">
           {stock > 0 ? (
             <StatusBadge tone={stock <= 5 ? 'warning' : 'success'}>
-              {stock <= 5 ? `Còn ${stock} sản phẩm` : 'Còn hàng'}
+              {stock <= 5 ? `Sắp hết · còn ${stock} sản phẩm` : `Còn hàng · ${stock} sản phẩm`}
             </StatusBadge>
           ) : (
             <StatusBadge tone="neutral">Tạm hết hàng</StatusBadge>
@@ -207,6 +207,13 @@ export default function DetailActions({ product }: { product: DetailProduct }) {
         <div className="space-y-1.5 border-t border-store-border pt-5">
           <h2 className="text-base font-semibold text-store-ink">Mô tả sản phẩm</h2>
           <p className="text-sm leading-relaxed text-store-muted">{product.description}</p>
+        </div>
+      )}
+
+      {typeof specs.huong_dan_su_dung === 'string' && specs.huong_dan_su_dung.trim() && (
+        <div className="store-panel-subtle space-y-1.5 p-4">
+          <h2 className="text-sm font-semibold text-store-ink">Hướng dẫn sử dụng &amp; bảo quản</h2>
+          <p className="text-sm leading-relaxed text-store-muted">{specs.huong_dan_su_dung}</p>
         </div>
       )}
 

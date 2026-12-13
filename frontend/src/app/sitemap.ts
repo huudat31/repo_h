@@ -12,7 +12,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const site = publicSiteUrl();
   if (!site) return [];
 
-  const entries: MetadataRoute.Sitemap = ['/', '/products', '/showroom'].map((path) => ({
+  const entries: MetadataRoute.Sitemap = [
+    '/',
+    '/products',
+    '/showroom',
+    '/gioi-thieu',
+    '/chinh-sach/giao-hang',
+    '/chinh-sach/doi-tra',
+    '/chinh-sach/bao-hanh',
+    '/chinh-sach/bao-mat',
+  ].map((path) => ({
     url: new URL(path, site).href,
   }));
 

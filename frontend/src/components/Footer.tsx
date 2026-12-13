@@ -5,22 +5,29 @@ const groups = [
     title: 'Mua sắm',
     links: [
       ['Danh mục sản phẩm', '/products'],
+      ['Ưu đãi nổi bật', '/products?onSale=true'],
+      ['Sản phẩm bán chạy', '/products?sort=best_selling'],
       ['So sánh thiết bị', '/compare'],
       ['Showroom 3D', '/showroom'],
     ],
   },
   {
-    title: 'Hỗ trợ sau bán',
+    title: 'Chính sách & Hỗ trợ',
     links: [
-      ['Tra cứu đơn hàng', '/tra-cuu-don-hang'],
-      ['Tra cứu bảo hành', '/tra-cuu-bao-hanh'],
+      ['Giới thiệu TechStore', '/gioi-thieu'],
+      ['Chính sách giao hàng', '/chinh-sach/giao-hang'],
+      ['Chính sách đổi trả', '/chinh-sach/doi-tra'],
+      ['Chính sách bảo hành', '/chinh-sach/bao-hanh'],
+      ['Chính sách bảo mật', '/chinh-sach/bao-mat'],
     ],
   },
   {
-    title: 'Tài khoản & Vận hành',
+    title: 'Tài khoản & Tra cứu',
     links: [
       ['Đăng nhập / Tài khoản', '/tai-khoan'],
       ['Đơn hàng của tôi', '/tai-khoan/don-hang'],
+      ['Tra cứu đơn hàng', '/tra-cuu-don-hang'],
+      ['Tra cứu bảo hành', '/tra-cuu-bao-hanh'],
       ['Sản phẩm yêu thích', '/yeu-thich'],
       ['Cổng vận hành', '/portal'],
     ],

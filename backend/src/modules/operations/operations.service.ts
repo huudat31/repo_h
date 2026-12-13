@@ -20,6 +20,7 @@ import {
   ProductCreate,
   ProductUpdate,
   UserCreate,
+  UsersQuery,
   UserUpdate,
   VoucherCreate,
   VoucherUpdate,
@@ -299,13 +300,14 @@ export class OperationsService {
     return { saved: true };
   }
 
-  async users(query: ListQuery) {
+  async users(query: UsersQuery) {
     const pagination = this.pagination(query);
     const contains = this.contains(query.search);
     const where: Prisma.UserWhereInput = {
+      role: query.role ?? undefined,
       OR: contains ? [{ fullName: contains }, { email: contains }, { phone: contains }] : undefined,
     };
-    const [items, total] = await Promise.all([
+    const [rawItems, total] = await Promise.all([
       this.prisma.user.findMany({
         where,
         skip: pagination.skip,
@@ -315,7 +317,49 @@ export class OperationsService {
       }),
       this.prisma.user.count({ where }),
     ]);
+
+    const userIds = rawItems.map((u) => u.id);
+    const stats = userIds.length
+      ? await this.prisma.order.groupBy({
+          by: ['userId'],
+          where: { userId: { in: userIds }, status: { not: OrderStatus.CANCELLED } },
+          _count: { _all: true },
+          _sum: { finalAmount: true },
+        })
+      : [];
+    const byUser = new Map(
+      stats
+        .filter((s): s is typeof s & { userId: string } => Boolean(s.userId))
+        .map((s) => [s.userId, { orderCount: s._count._all, totalSpent: s._sum.finalAmount ?? 0 }]),
+    );
+
+    const items = rawItems.map((item) => ({
+      ...item,
+      orderCount: byUser.get(item.id)?.orderCount ?? 0,
+      totalSpent: byUser.get(item.id)?.totalSpent ?? 0,
+    }));
+
     return { items, total, page: pagination.page, limit: pagination.limit };
+  }
+
+  async userOrders(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+    if (!user) throw new NotFoundException('Không tìm thấy người dùng.');
+    return this.prisma.order.findMany({
+      where: { userId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 20,
+      select: {
+        id: true,
+        orderCode: true,
+        status: true,
+        paymentStatus: true,
+        paymentProvider: true,
+        finalAmount: true,
+        createdAt: true,
+        _count: { select: { items: true } },
+      },
+    });
   }
 
   async createUser(data: UserCreate) {

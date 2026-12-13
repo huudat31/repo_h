@@ -60,7 +60,26 @@ type Reports = {
   bestSellers: { name: string; sku: string; quantity: number; revenue: number }[];
   debts: { orderCode: string; customerName: string; method: string; total: number; paid: number; due: number }[];
 };
-type StaffUser = { id: string; fullName: string; email: string; role: 'ADMIN' | 'STAFF' | 'CUSTOMER'; isActive: boolean };
+type StaffUser = {
+  id: string;
+  fullName: string;
+  email: string;
+  phone?: string | null;
+  role: 'ADMIN' | 'STAFF' | 'CUSTOMER';
+  isActive: boolean;
+  orderCount?: number;
+  totalSpent?: number;
+};
+type UserOrderRow = {
+  id: string;
+  orderCode: string;
+  status: string;
+  paymentStatus: string;
+  paymentProvider: string;
+  finalAmount: number;
+  createdAt: string;
+  _count?: { items: number };
+};
 type Category = { id: string; name: string; slug: string; parentId: string | null; description?: string };
 type Voucher = { id: string; code: string; title: string; discountType: string; discountValue: number; validFrom: string; validTo: string; minOrderValue: number; usageLimit: number; isActive: boolean };
 type Sale = { id: string; productId: string; product: { name: string; sku: string }; salePrice: number; startsAt: string; endsAt: string; quantityLimit?: number; soldCount: number; isActive: boolean };
@@ -1026,7 +1045,12 @@ function RevenueChart({ series }: { series: Reports['series'] }) {
 function UsersView({ revision, save }: { revision: number; save: Action }) {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const result = useResource<Paged<StaffUser>>('/operations/users?' + new URLSearchParams({ page: String(page), ...(search ? { search } : {}) }), revision);
+  const [roleFilter, setRoleFilter] = useState('');
+  const [openUserId, setOpenUserId] = useState<string>();
+  const result = useResource<Paged<StaffUser>>(
+    '/operations/users?' + new URLSearchParams({ page: String(page), ...(search ? { search } : {}), ...(roleFilter ? { role: roleFilter } : {}) }),
+    revision,
+  );
   return <>
     <article className={styles.panel}>
       <h2>Tạo tài khoản</h2>
@@ -1053,41 +1077,93 @@ function UsersView({ revision, save }: { revision: number; save: Action }) {
     </article>
 
     <div className={styles.toolbarCard}>
-      <SearchList label="Tìm tài khoản" onChange={(query) => { setSearch(query); setPage(1); }} />
+      <SearchList label="Tìm tài khoản (tên, email, SĐT)" onChange={(query) => { setSearch(query); setPage(1); }} />
+      <div className={styles.toolbar}>
+        <Field label="Lọc vai trò">
+          <select value={roleFilter} onChange={(event) => { setRoleFilter(event.target.value); setPage(1); }}>
+            <option value="">Tất cả vai trò</option>
+            <option value="CUSTOMER">Khách hàng</option>
+            <option value="STAFF">Nhân viên</option>
+            <option value="ADMIN">Quản trị viên</option>
+          </select>
+        </Field>
+      </div>
     </div>
 
     <Result result={result}>{({ items, total, limit }) => <>
-      {!items.length && <Empty>Chưa có tài khoản.</Empty>}
+      {!items.length && <Empty>Chưa có tài khoản phù hợp.</Empty>}
       {items.map((account) => (
-        <details key={account.id} className={styles.record}>
+        <details
+          key={account.id}
+          className={styles.record}
+          open={openUserId === account.id}
+          onToggle={(event) => {
+            const expanded = event.currentTarget.open;
+            setOpenUserId((selected) => (expanded ? account.id : selected === account.id ? undefined : selected));
+          }}
+        >
           <summary>
-            <span><strong>{account.fullName}</strong><small>{account.email}</small></span>
+            <span>
+              <strong>{account.fullName}</strong>
+              <small>
+                {account.email}
+                {account.phone ? ` · ${account.phone}` : ''}
+                {typeof account.orderCount === 'number' && account.orderCount > 0
+                  ? ` · ${account.orderCount} đơn (${formatPrice(account.totalSpent ?? 0)})`
+                  : ''}
+              </small>
+            </span>
             <Badge tone={statusTone(account.role)}>{status(account.role)}</Badge>
             <Badge tone={account.isActive ? 'success' : 'danger'}>{account.isActive ? 'Hoạt động' : 'Đã khóa'}</Badge>
           </summary>
-          {account.role !== 'ADMIN' && (
-            <form
-              className={styles.inlineForm}
-              onSubmit={(event) => {
-                const data = formValues(event);
-                save('/operations/users/' + account.id, 'PATCH', { role: value(data, 'role'), isActive: data.has('isActive') });
-              }}
-            >
-              <Field label="Vai trò">
-                <select name="role" defaultValue={account.role}>
-                  <option value="STAFF">Nhân viên</option>
-                  <option value="CUSTOMER">Khách hàng</option>
-                </select>
-              </Field>
-              <label className={styles.check}><input name="isActive" type="checkbox" defaultChecked={account.isActive} /> Cho phép đăng nhập</label>
-              <button className={styles.secondary}>Lưu phân quyền</button>
-            </form>
-          )}
+          <div className={styles.details}>
+            {account.role !== 'ADMIN' && (
+              <form
+                className={styles.inlineForm}
+                onSubmit={(event) => {
+                  const data = formValues(event);
+                  save('/operations/users/' + account.id, 'PATCH', { role: value(data, 'role'), isActive: data.has('isActive') });
+                }}
+              >
+                <Field label="Vai trò">
+                  <select name="role" defaultValue={account.role}>
+                    <option value="STAFF">Nhân viên</option>
+                    <option value="CUSTOMER">Khách hàng</option>
+                  </select>
+                </Field>
+                <label className={styles.check}><input name="isActive" type="checkbox" defaultChecked={account.isActive} /> Cho phép đăng nhập</label>
+                <button className={styles.secondary}>Lưu phân quyền</button>
+              </form>
+            )}
+            {openUserId === account.id && <UserOrderHistory userId={account.id} revision={revision} />}
+          </div>
         </details>
       ))}
       <Pagination page={page} total={total} limit={limit} onChange={setPage} />
     </>}</Result>
   </>;
+}
+
+function UserOrderHistory({ userId, revision }: { userId: string; revision: number }) {
+  const result = useResource<UserOrderRow[]>('/operations/users/' + userId + '/orders', revision);
+  return (
+    <section className={styles.subpanel}>
+      <h3>Lịch sử đơn hàng</h3>
+      <Result result={result}>{(rows) => rows.length ? (
+        <Table columns={['Mã đơn', 'Thời điểm', 'Trạng thái', 'Thanh toán', 'Tổng tiền']} numericColumns={[4]}>
+          {rows.map((order) => (
+            <tr key={order.id}>
+              <td className={styles.mono}><strong>{order.orderCode}</strong></td>
+              <td>{localTime(order.createdAt)}</td>
+              <td><Badge tone={statusTone(order.status)}>{status(order.status)}</Badge></td>
+              <td><Badge tone={statusTone(order.paymentStatus)}>{status(order.paymentStatus)}</Badge></td>
+              <td className={styles.num}><strong>{formatPrice(order.finalAmount)}</strong></td>
+            </tr>
+          ))}
+        </Table>
+      ) : <Empty>Tài khoản này chưa phát sinh đơn hàng.</Empty>}</Result>
+    </section>
+  );
 }
 
 function PromotionsView({ revision, save }: { revision: number; save: Action }) {

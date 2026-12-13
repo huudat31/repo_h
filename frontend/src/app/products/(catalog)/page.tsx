@@ -14,7 +14,7 @@ type ProductList = {
   pagination: { page: number; total: number; totalPages: number };
 };
 
-const filterNames = ['search', 'brandSlug', 'categoryId', 'minPrice', 'maxPrice', 'minPower', 'maxPower', 'minRating', 'hasInverter', 'sort', 'page'] as const;
+const filterNames = ['search', 'brandSlug', 'categoryId', 'minPrice', 'maxPrice', 'minPower', 'maxPower', 'minRating', 'hasInverter', 'onSale', 'sort', 'page'] as const;
 
 export default async function ProductsPage({ searchParams }: { searchParams: Record<string, string | string[] | undefined> }) {
   const query = new URLSearchParams();
@@ -66,6 +66,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Rec
   }
   if (params.minRating) activeChips.push({ label: `Từ ${params.minRating} sao`, href: removeFilterHref('minRating') });
   if (params.hasInverter === 'true') activeChips.push({ label: 'Có Inverter', href: removeFilterHref('hasInverter') });
+  if (params.onSale === 'true') activeChips.push({ label: 'Đang ưu đãi', href: removeFilterHref('onSale') });
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-10">

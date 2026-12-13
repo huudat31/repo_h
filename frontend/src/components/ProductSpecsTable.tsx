@@ -61,6 +61,7 @@ export const SPEC_LABELS: Record<string, { label: string; icon?: React.ReactNode
   cam_bien: { label: 'Cảm biến', icon: <Layers className="w-4 h-4 shrink-0 text-store-muted" aria-hidden="true" /> },
   tinh_nang_dac_biet: { label: 'Tính năng đặc biệt', icon: <Layers className="w-4 h-4 shrink-0 text-store-muted" aria-hidden="true" /> },
   tinh_nang_noi_bat: { label: 'Tính năng nổi bật', icon: <Layers className="w-4 h-4 shrink-0 text-store-muted" aria-hidden="true" /> },
+  huong_dan_su_dung: { label: 'Hướng dẫn sử dụng & bảo quản', icon: <Layers className="w-4 h-4 shrink-0 text-store-primary" aria-hidden="true" /> },
   thoi_gian_bao_hanh: { label: 'Thời gian bảo hành', icon: <Layers className="w-4 h-4 shrink-0 text-emerald-600" aria-hidden="true" /> },
 };
 

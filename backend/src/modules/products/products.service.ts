@@ -27,9 +27,10 @@ const sortOrder: Record<ProductSort, Prisma.Sql> = {
   price_asc: Prisma.sql`"effectivePrice" ASC, "createdAt" DESC, id`,
   price_desc: Prisma.sql`"effectivePrice" DESC, "createdAt" DESC, id`,
   rating_desc: Prisma.sql`rating DESC NULLS LAST, "createdAt" DESC, id`,
+  best_selling: Prisma.sql`"soldCount" DESC, "createdAt" DESC, id`,
 };
 
-type CatalogRow = { id: string; price: number; avgRating: number | null; reviewCount: number };
+type CatalogRow = { id: string; price: number; avgRating: number | null; reviewCount: number; soldCount?: number };
 
 @Injectable()
 export class ProductsService {
@@ -38,7 +39,10 @@ export class ProductsService {
   async findAll(query: ListProductsQueryDto = {}) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
-    const ordering = sortOrder[query.sort ?? 'newest'];
+    const ordering =
+      query.onSale && !query.sort
+        ? Prisma.sql`"hasFlashSale" DESC, "createdAt" DESC, id`
+        : sortOrder[query.sort ?? 'newest'];
     const { minPrice, maxPrice, minRating, minPower, maxPower } = query;
     if (!Number.isSafeInteger(page) || page < 1 || page > 10000 || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
         [minPrice, maxPrice, minRating, minPower, maxPower].some((value) => value !== undefined && (!Number.isFinite(value) || value < 0)) ||
@@ -56,6 +60,7 @@ export class ProductsService {
     if (query.categoryId) conditions.push(Prisma.sql`p."categoryId" IN (SELECT id FROM children)`);
     if (query.brandSlug) conditions.push(Prisma.sql`EXISTS (SELECT 1 FROM brands b WHERE b.id = p."brandId" AND b.slug = ${query.brandSlug})`);
     if (query.hasInverter) conditions.push(Prisma.sql`p.specs->>'inverter' ILIKE 'có%'`);
+    if (query.onSale) conditions.push(Prisma.sql`(fs."salePrice" IS NOT NULL OR (p."originalPrice" IS NOT NULL AND p."originalPrice" > COALESCE(v.price, p.price)))`);
     if (minPrice !== undefined) conditions.push(Prisma.sql`COALESCE(fs."salePrice", v.price, p.price) >= ${minPrice}`);
     if (maxPrice !== undefined) conditions.push(Prisma.sql`COALESCE(fs."salePrice", v.price, p.price) <= ${maxPrice}`);
     if (minRating !== undefined && minRating > 0) conditions.push(Prisma.sql`COALESCE(r.rating, 0) >= ${minRating}`);
@@ -73,7 +78,8 @@ export class ProductsService {
         ), matching AS (
           SELECT p.id, p."createdAt", COALESCE(v.price, p.price) AS price,
             COALESCE(fs."salePrice", v.price, p.price) AS "effectivePrice",
-            r.rating, r."reviewCount"
+            (fs."salePrice" IS NOT NULL) AS "hasFlashSale",
+            r.rating, r."reviewCount", COALESCE(sold.qty, 0)::int AS "soldCount"
           FROM products p
           LEFT JOIN LATERAL (
             SELECT variant.price FROM product_variants variant
@@ -91,11 +97,17 @@ export class ProductsService {
             SELECT AVG(r.rating) AS rating, COUNT(*)::int AS "reviewCount"
             FROM product_reviews r WHERE r."productId" = p.id
           ) r ON true
+          LEFT JOIN LATERAL (
+            SELECT COALESCE(SUM(oi.quantity), 0)::int AS qty
+            FROM order_items oi
+            JOIN orders o ON o.id = oi."orderId"
+            WHERE oi."productId" = p.id AND o.status <> 'CANCELLED'
+          ) sold ON true
           WHERE ${Prisma.join(conditions, ' AND ')}
         )
         SELECT (SELECT COUNT(*)::int FROM matching) AS total,
           (SELECT COALESCE(jsonb_agg(
-            jsonb_build_object('id', id, 'price', price, 'avgRating', ROUND(rating, 1), 'reviewCount', "reviewCount")
+            jsonb_build_object('id', id, 'price', price, 'avgRating', ROUND(rating, 1), 'reviewCount', "reviewCount", 'soldCount', "soldCount")
             ORDER BY ${ordering}
           ), '[]'::jsonb)
           FROM (SELECT * FROM matching ORDER BY ${ordering} LIMIT ${limit} OFFSET ${skip}) page_rows) AS rows
@@ -177,14 +189,54 @@ export class ProductsService {
     if (!product) throw new NotFoundException('Không tìm thấy sản phẩm');
 
     const { flashSales, variants, ...details } = product;
-    const crossSells = product.crossSellIds.length ? await this.prisma.product.findMany({
-      where: { id: { in: product.crossSellIds }, isPublished: true },
-    }) : [];
+    const at = new Date();
+    const siblingCategoryIds = product.category?.parentId
+      ? (await this.prisma.category.findMany({
+          where: { OR: [{ id: product.categoryId }, { parentId: product.category.parentId }] },
+          select: { id: true },
+        })).map((c) => c.id)
+      : [product.categoryId];
+
+    const [crossSells, relatedRaw] = await Promise.all([
+      product.crossSellIds.length
+        ? this.prisma.product.findMany({
+            where: { id: { in: product.crossSellIds }, isPublished: true },
+            include: { brand: true, category: true, flashSales: activeSales(at), variants: { select: { stock: true, price: true } } },
+          })
+        : Promise.resolve([]),
+      this.prisma.product.findMany({
+        where: {
+          id: { not: product.id },
+          categoryId: { in: siblingCategoryIds },
+          isPublished: true,
+        },
+        include: { brand: true, category: true, flashSales: activeSales(at), variants: { select: { stock: true, price: true } } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        take: 4,
+      }),
+    ]);
+
+    const formatCard = (row: (typeof relatedRaw)[number]) => {
+      const { flashSales: rowSales, variants: rowVariants, ...rest } = row;
+      const lowestVariant = rowVariants.length
+        ? [...rowVariants].sort((a, b) => Number(b.stock > 0) - Number(a.stock > 0) || a.price - b.price)[0]
+        : undefined;
+      const effectiveBase = lowestVariant?.price ?? row.price;
+      return {
+        ...rest,
+        price: effectiveBase,
+        ...saleFields(rowSales, effectiveBase),
+        hasVariants: rowVariants.length > 0,
+        availableStock: rowVariants.length ? rowVariants.reduce((sum, v) => sum + v.stock, 0) : row.stock,
+      };
+    };
+
     return {
       ...details,
       ...saleFields(flashSales, product.price),
       variants: variants.map((variant) => ({ ...variant, ...saleFields(flashSales, variant.price) })),
-      crossSells,
+      crossSells: crossSells.map(formatCard),
+      relatedProducts: relatedRaw.map(formatCard),
     };
   }
 

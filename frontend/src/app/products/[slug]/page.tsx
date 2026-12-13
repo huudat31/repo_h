@@ -15,6 +15,7 @@ type Product = DetailProduct & {
   videoUrl?: string | null;
   reviews?: ReviewItem[];
   crossSells?: ProductCardProps['product'][];
+  relatedProducts?: ProductCardProps['product'][];
 };
 
 const getProduct = cache((slug: string) => fetchApi<Product>(`/products/slug/${encodeURIComponent(slug)}`));
@@ -84,6 +85,18 @@ export default async function ProductDetailPage({ params }: { params: { slug: st
           </div>
           <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
             {product.crossSells?.map((item) => <ProductCard key={item.id} product={item} />)}
+          </div>
+        </section>
+      )}
+
+      {Boolean(product.relatedProducts?.length) && (
+        <section className="space-y-4">
+          <div>
+            <p className="store-kicker">Cùng danh mục</p>
+            <h2 className="mt-1 text-xl font-bold tracking-tight text-store-ink sm:text-2xl">Sản phẩm liên quan</h2>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
+            {product.relatedProducts?.map((item) => <ProductCard key={item.id} product={item} />)}
           </div>
         </section>
       )}

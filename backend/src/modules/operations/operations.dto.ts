@@ -54,6 +54,12 @@ export class OrdersQuery extends ListQuery {
   status?: OrderStatus;
 }
 
+export class UsersQuery extends ListQuery {
+  @IsOptional()
+  @IsEnum(Role)
+  role?: Role;
+}
+
 export class ReportsQuery {
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)

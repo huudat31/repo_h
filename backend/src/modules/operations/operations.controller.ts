@@ -27,6 +27,7 @@ import {
   VariantPriceUpdate,
   ReportsQuery,
   UserCreate,
+  UsersQuery,
   UserUpdate,
   VoucherCreate,
   VoucherUpdate,
@@ -98,9 +99,15 @@ export class OperationsController {
   }
 
   @Get('users')
-  users(@Req() { user }: SessionRequest, @Query() query: ListQuery) {
+  users(@Req() { user }: SessionRequest, @Query() query: UsersQuery) {
     this.requireAdmin(user.role);
     return this.operations.users(query);
+  }
+
+  @Get('users/:id/orders')
+  userOrders(@Req() { user }: SessionRequest, @Param('id', ParseUUIDPipe) id: string) {
+    this.requireAdmin(user.role);
+    return this.operations.userOrders(id);
   }
 
   @Post('users')
