@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Post, Query, Req, Res, ServiceUnavailableException, UseGuards } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
 import { PaymentProvider } from '@prisma/client';
 import { IsEnum, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { Response } from 'express';
@@ -20,6 +21,7 @@ class CreatePaymentUrlDto {
   phone?: string;
 }
 
+@ApiTags('payments')
 @Controller('payments')
 export class PaymentsController {
   constructor(private paymentsService: PaymentsService, private vnpayService: VnpayService) {}

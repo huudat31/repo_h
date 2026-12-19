@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowRight, Box, Heart, PackageSearch, Scale, ShieldCheck, Tag } from 'lucide-react';
 import ProductCard, { type ProductCardProps } from '@/components/ProductCard';
@@ -23,6 +24,9 @@ const storeTools = [
 ];
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = {
+  alternates: { canonical: '/' },
+};
 
 export default async function HomePage() {
   const [newestRes, bestSellingRes, onSaleRes, categoriesRes] = await Promise.allSettled([
@@ -58,9 +62,9 @@ export default async function HomePage() {
     ?? pool.find((product) => product.images?.length);
 
   return (
-    <div className="mx-auto max-w-7xl space-y-12 px-4 py-6 sm:space-y-16 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[1400px] space-y-12 px-4 py-6 sm:space-y-16 sm:px-6 sm:py-10">
       {/* Hero Section */}
-      <section className="grid overflow-hidden rounded-2xl border border-store-border bg-white md:grid-cols-[1.08fr_1fr]">
+      <section className="grid overflow-hidden rounded-3xl border border-store-border/90 bg-white shadow-[0_8px_30px_-14px_rgba(24,37,32,0.08)] md:grid-cols-[1.08fr_1fr]">
         <div className="flex flex-col items-start justify-center gap-5 px-6 py-10 sm:px-10 lg:px-14 lg:py-16">
           <p className="store-kicker">Không gian sống hiện đại</p>
           <h1 className="max-w-xl text-3xl font-bold leading-[1.15] tracking-tight text-store-ink sm:text-4xl lg:text-5xl">
@@ -85,15 +89,16 @@ export default async function HomePage() {
         {feature ? (
           <Link
             href={`/products/${feature.slug}`}
-            className="group relative flex min-h-72 flex-col justify-end overflow-hidden border-t border-store-border bg-store-secondary/65 p-5 md:min-h-[24rem] md:border-l md:border-t-0 sm:p-7"
+            className="group relative flex min-h-80 flex-col justify-end overflow-hidden border-t border-store-border bg-[#f1f3ef] p-5 md:min-h-[26rem] md:border-l md:border-t-0 sm:p-7"
           >
             <img
               src={feature.images[0]}
               alt={feature.name}
               fetchPriority="high"
-              className="absolute inset-0 h-full w-full object-contain p-8 pb-24 mix-blend-multiply transition-transform duration-300 motion-safe:group-hover:scale-[1.03] sm:p-10 sm:pb-24"
+              className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 ease-out motion-safe:group-hover:scale-[1.04]"
             />
-            <div className="relative flex items-end justify-between gap-3 rounded-xl border border-store-border bg-white/95 p-3.5 backdrop-blur-sm">
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/45 via-black/15 to-transparent" aria-hidden="true" />
+            <div className="relative flex items-end justify-between gap-3 rounded-2xl border border-white/60 bg-white/95 p-4 shadow-lg backdrop-blur-md">
               <div className="min-w-0">
                 {feature.brand?.name && (
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-store-primary">{feature.brand.name}</p>

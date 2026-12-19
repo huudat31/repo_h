@@ -27,6 +27,24 @@ export class ReviewsService {
     return { reviews, total, avgRating };
   }
 
+  findByUser(userId: string) {
+    return this.prisma.productReview.findMany({
+      where: { userId },
+      select: {
+        id: true,
+        productId: true,
+        rating: true,
+        comment: true,
+        images: true,
+        staffReply: true,
+        staffReplyAt: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
   async create(userId: string, dto: CreateReviewDto) {
     const comment = typeof dto.comment === 'string' ? dto.comment.trim() : '';
     if (typeof dto.productId !== 'string' || !Number.isInteger(dto.rating) || dto.rating < 1 || dto.rating > 5 ||
@@ -72,15 +90,34 @@ export class ReviewsService {
     });
   }
 
-  async reply(id: string, message: unknown) {
+  async reply(id: string, message: unknown, actor?: { id: string; email?: string; ip?: string }) {
     if (typeof message !== 'string' || !message.trim() || message.length > 2000) {
       throw new BadRequestException('Nhập phản hồi từ 1 đến 2.000 ký tự');
     }
-    const result = await this.prisma.productReview.updateMany({
+    const existing = await this.prisma.productReview.findUnique({
+      where: { id },
+      select: { id: true, authorName: true, product: { select: { name: true } } },
+    });
+    if (!existing) throw new NotFoundException('Không tìm thấy đánh giá');
+    await this.prisma.productReview.update({
       where: { id },
       data: { staffReply: message.trim(), staffReplyAt: new Date() },
     });
-    if (!result.count) throw new NotFoundException('Không tìm thấy đánh giá');
+    if (actor) {
+      const productName = existing.product?.name ?? '';
+      await this.prisma.adminAuditLog.create({
+        data: {
+          actorId: actor.id,
+          actorEmail: actor.email ?? actor.id,
+          action: 'REPLY',
+          resource: 'review',
+          resourceId: id,
+          summary: `Trả lời đánh giá của ${existing.authorName}${productName ? ` về ${productName}` : ''}`.slice(0, 300),
+          metadata: { authorName: existing.authorName, productName } as Prisma.InputJsonValue,
+          ip: actor.ip?.slice(0, 64) ?? null,
+        },
+      }).catch(() => undefined);
+    }
     return { saved: true };
   }
 }

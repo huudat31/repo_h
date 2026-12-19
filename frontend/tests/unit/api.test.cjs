@@ -131,3 +131,104 @@ test('payment initiation uses a longer upstream deadline than catalog reads', as
   );
   assert.deepEqual(timeout.mock.calls.map(({ arguments: args }) => args[0]), [32_000, 8_000]);
 });
+
+test('proxy strictly allowlists ts_access/ts_refresh cookies on auth routes and serves uploaded images', async (t) => {
+  withEnv(t);
+  process.env.API_BASE_URL = configured.API_BASE_URL;
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    assert.equal(init.headers.get('cookie'), 'ts_refresh=tok123');
+    const headers = new Headers({ 'content-type': 'application/json' });
+    headers.append('set-cookie', 'ts_access=newacc; HttpOnly; Path=/');
+    headers.append('set-cookie', 'stray_cookie=ignored; Path=/');
+    return new Response(JSON.stringify({ user: { id: 'u1' } }), { status: 200, headers });
+  });
+  const res = await proxy.POST(
+    new Request('https://store.test/api/store/auth/refresh', {
+      method: 'POST',
+      headers: { Cookie: 'unrelated=abc; ts_refresh=tok123' },
+    }),
+    { params: { path: ['auth', 'refresh'] } },
+  );
+  assert.equal(res.status, 200);
+  const cookies = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get('set-cookie')];
+  assert.equal(cookies.length, 1);
+  assert.match(cookies[0], /^ts_access=newacc/);
+
+  fetch.mock.mockImplementationOnce(async () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+    status: 200,
+    headers: { 'content-type': 'image/png' },
+  }));
+  const img = await proxy.GET(
+    new Request('https://store.test/api/store/uploads/sample.png'),
+    { params: { path: ['uploads', 'sample.png'] } },
+  );
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+});
+
+test('proxy forwards sanitized X-Forwarded-For, passes through 503 business messages, and strips raw token on browser auth routes', async (t) => {
+  withEnv(t);
+  process.env.API_BASE_URL = configured.API_BASE_URL;
+
+  // 1. Forward valid X-Forwarded-For and drop malformed values
+  let capturedForwarded = null;
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    capturedForwarded = init.headers.get('x-forwarded-for');
+    return Response.json({ ok: true });
+  });
+  await proxy.GET(
+    new Request('https://store.test/api/store/products', { headers: { 'x-forwarded-for': '203.0.113.42, 10.0.0.1' } }),
+    { params: { path: ['products'] } },
+  );
+  assert.equal(capturedForwarded, '203.0.113.42, 10.0.0.1');
+
+  await proxy.GET(
+    new Request('https://store.test/api/store/products', { headers: { 'x-forwarded-for': '203.0.113.42;evil=1' } }),
+    { params: { path: ['products'] } },
+  );
+  assert.equal(capturedForwarded, null);
+
+  // 2. Pass through 503 JSON business message (e.g. GHN unconfigured) while still masking 500
+  fetchMock.mock.mockImplementationOnce(async () =>
+    Response.json({ message: 'Chưa cấu hình tài khoản vận chuyển GHN' }, { status: 503 }),
+  );
+  const ghnRes = await proxy.POST(
+    new Request('https://store.test/api/store/shipping/create-order', { method: 'POST', body: '{}' }),
+    { params: { path: ['shipping', 'create-order'] } },
+  );
+  assert.equal(ghnRes.status, 503);
+  assert.deepEqual(await ghnRes.json(), { message: 'Chưa cấu hình tài khoản vận chuyển GHN' });
+
+  fetchMock.mock.mockImplementationOnce(async () =>
+    Response.json({ message: 'stack trace secret' }, { status: 500 }),
+  );
+  const err500 = await proxy.GET(
+    new Request('https://store.test/api/store/products'),
+    { params: { path: ['products'] } },
+  );
+  assert.equal(err500.status, 502);
+  assert.match((await err500.json()).message, /tạm thời/);
+
+  // 3. Strip raw token from /auth/login response while preserving user & HttpOnly cookies
+  fetchMock.mock.mockImplementationOnce(async () => {
+    const headers = new Headers({ 'content-type': 'application/json' });
+    headers.append('set-cookie', 'ts_access=abc; HttpOnly; Path=/');
+    return new Response(JSON.stringify({ user: { id: 'u1', email: 'a@b.vn' }, token: 'secret-jwt' }), {
+      status: 201,
+      headers,
+    });
+  });
+  const loginRes = await proxy.POST(
+    new Request('https://store.test/api/store/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"email":"a@b.vn","password":"secret"}',
+    }),
+    { params: { path: ['auth', 'login'] } },
+  );
+  assert.equal(loginRes.status, 201);
+  const loginBody = await loginRes.json();
+  assert.equal(loginBody.token, undefined);
+  assert.equal(loginBody.authenticated, true);
+  assert.equal(loginBody.user.email, 'a@b.vn');
+});

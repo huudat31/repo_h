@@ -45,7 +45,7 @@ export function StoreSkeleton({ label, className = '' }: { label: string; classN
 
 export function ProductGridSkeleton({ label = 'Đang tải danh sách sản phẩm…' }: { label?: string }) {
   return (
-    <div role="status" className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
+    <div role="status" className="mx-auto max-w-[1400px] px-4 py-8 sm:px-6 sm:py-10">
       <span className="sr-only">{label}</span>
       <div aria-hidden="true" className="min-h-[65vh] space-y-6 motion-safe:animate-pulse">
         <div className="space-y-2">

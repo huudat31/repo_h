@@ -3,13 +3,43 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ListProductsQueryDto, ProductSort } from './products.dto';
 
-type Sale = { salePrice: number; startsAt: Date; endsAt: Date; soldCount: number; quantityLimit: number | null };
+type Sale = {
+  variantId?: string | null;
+  salePrice: number;
+  startsAt: Date;
+  endsAt: Date;
+  soldCount: number;
+  quantityLimit: number | null;
+};
 
-function saleFields(sales: Sale[], price: number) {
-  const sale = sales.find((item) => item.salePrice < price && (item.quantityLimit === null || item.soldCount < item.quantityLimit));
+function effectiveSalePrice(sale: Sale, targetPrice: number, variantId?: string | null, basePrice?: number): number {
+  if (sale.variantId) return Math.round(sale.salePrice);
+  if (variantId && basePrice != null && targetPrice > basePrice) {
+    return Math.round(sale.salePrice + (targetPrice - basePrice));
+  }
+  return Math.round(sale.salePrice);
+}
+
+function saleFields(
+  sales: Sale[],
+  price: number,
+  options?: { variantId?: string | null; basePrice?: number },
+) {
+  const available = sales.filter((item) => item.quantityLimit === null || item.soldCount < item.quantityLimit);
+  const variantId = options?.variantId ?? null;
+  const basePrice = options?.basePrice;
+  const variantSale = variantId
+    ? available.find((item) => item.variantId === variantId && item.salePrice < price)
+    : undefined;
+  const productSale = available.find((item) => {
+    if (item.variantId != null) return false;
+    return effectiveSalePrice(item, price, variantId, basePrice) < price;
+  });
+  const sale = variantSale ?? productSale;
+  const computedPrice = sale ? effectiveSalePrice(sale, price, variantId, basePrice) : null;
   return {
     isFlashSaleActive: Boolean(sale),
-    flashPrice: sale?.salePrice ?? null,
+    flashPrice: computedPrice,
     flashSaleEndsAt: sale?.endsAt ?? null,
     flashAvailable: sale?.quantityLimit == null ? null : sale.quantityLimit - sale.soldCount,
   };
@@ -55,7 +85,7 @@ export class ProductsService {
     const search = query.search?.trim().slice(0, 120);
     if (search) {
       const term = '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
-      conditions.push(Prisma.sql`(p.name ILIKE ${term} OR p.sku ILIKE ${term} OR p.description ILIKE ${term})`);
+      conditions.push(Prisma.sql`(unaccent(p.name) ILIKE unaccent(${term}) OR p.sku ILIKE ${term} OR unaccent(COALESCE(p.description, '')) ILIKE unaccent(${term}))`);
     }
     if (query.categoryId) conditions.push(Prisma.sql`p."categoryId" IN (SELECT id FROM children)`);
     if (query.brandSlug) conditions.push(Prisma.sql`EXISTS (SELECT 1 FROM brands b WHERE b.id = p."brandId" AND b.slug = ${query.brandSlug})`);
@@ -82,16 +112,35 @@ export class ProductsService {
             r.rating, r."reviewCount", COALESCE(sold.qty, 0)::int AS "soldCount"
           FROM products p
           LEFT JOIN LATERAL (
-            SELECT variant.price FROM product_variants variant
+            SELECT variant.id, variant.price FROM product_variants variant
             WHERE variant."productId" = p.id
             ORDER BY (variant.stock > 0) DESC, variant.price, variant.sku LIMIT 1
           ) v ON true
           LEFT JOIN LATERAL (
-            SELECT f."salePrice" FROM flash_sales f
+            SELECT MIN(variant.price) AS "minPrice" FROM product_variants variant
+            WHERE variant."productId" = p.id
+          ) mv ON true
+          LEFT JOIN LATERAL (
+            SELECT
+              CASE
+                WHEN f."variantId" IS NOT NULL THEN f."salePrice"
+                WHEN v.id IS NOT NULL AND mv."minPrice" IS NOT NULL AND v.price > mv."minPrice"
+                  THEN f."salePrice" + (v.price - mv."minPrice")
+                ELSE f."salePrice"
+              END AS "salePrice"
+            FROM flash_sales f
             WHERE f."productId" = p.id AND f."isActive" AND f."startsAt" <= ${at} AND f."endsAt" > ${at}
               AND (f."quantityLimit" IS NULL OR f."soldCount" < f."quantityLimit")
-              AND f."salePrice" < COALESCE(v.price, p.price)
-            ORDER BY f."salePrice", f.id LIMIT 1
+              AND (f."variantId" IS NULL OR f."variantId" = v.id)
+              AND (
+                CASE
+                  WHEN f."variantId" IS NOT NULL THEN f."salePrice"
+                  WHEN v.id IS NOT NULL AND mv."minPrice" IS NOT NULL AND v.price > mv."minPrice"
+                    THEN f."salePrice" + (v.price - mv."minPrice")
+                  ELSE f."salePrice"
+                END
+              ) < COALESCE(v.price, p.price)
+            ORDER BY (f."variantId" IS NOT NULL) DESC, f."salePrice", f.id LIMIT 1
           ) fs ON true
           LEFT JOIN LATERAL (
             SELECT AVG(r.rating) AS rating, COUNT(*)::int AS "reviewCount"
@@ -115,7 +164,7 @@ export class ProductsService {
       const ids = result.rows.map(({ id }) => id);
       const products = ids.length ? await tx.product.findMany({
         where: { id: { in: ids }, isPublished: true },
-        include: { category: true, brand: true, flashSales: activeSales(at), variants: { select: { stock: true } } },
+        include: { category: true, brand: true, flashSales: activeSales(at), variants: { select: { id: true, stock: true, price: true } } },
       }) : [];
       return { result, products };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
@@ -129,10 +178,15 @@ export class ProductsService {
         const entry = byId.get(id);
         if (!entry) return [];
         const { product, variants, flashSales } = entry;
+        const pricedVariants = variants.filter((row): row is { id: string; stock: number; price: number } => typeof row.price === 'number');
+        const defaultVariant = pricedVariants.length
+          ? [...pricedVariants].sort((a, b) => Number(b.stock > 0) - Number(a.stock > 0) || a.price - b.price)[0]
+          : undefined;
+        const basePrice = pricedVariants.length ? Math.min(...pricedVariants.map((v) => v.price)) : price;
         return {
           ...product,
           price,
-          ...saleFields(flashSales, price),
+          ...saleFields(flashSales, price, { variantId: defaultVariant?.id, basePrice }),
           avgRating,
           reviewCount,
           hasVariants: variants.length > 0,
@@ -201,7 +255,7 @@ export class ProductsService {
       product.crossSellIds.length
         ? this.prisma.product.findMany({
             where: { id: { in: product.crossSellIds }, isPublished: true },
-            include: { brand: true, category: true, flashSales: activeSales(at), variants: { select: { stock: true, price: true } } },
+            include: { brand: true, category: true, flashSales: activeSales(at), variants: { select: { id: true, stock: true, price: true } } },
           })
         : Promise.resolve([]),
       this.prisma.product.findMany({
@@ -210,7 +264,7 @@ export class ProductsService {
           categoryId: { in: siblingCategoryIds },
           isPublished: true,
         },
-        include: { brand: true, category: true, flashSales: activeSales(at), variants: { select: { stock: true, price: true } } },
+        include: { brand: true, category: true, flashSales: activeSales(at), variants: { select: { id: true, stock: true, price: true } } },
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         take: 4,
       }),
@@ -222,19 +276,24 @@ export class ProductsService {
         ? [...rowVariants].sort((a, b) => Number(b.stock > 0) - Number(a.stock > 0) || a.price - b.price)[0]
         : undefined;
       const effectiveBase = lowestVariant?.price ?? row.price;
+      const minBasePrice = rowVariants.length ? Math.min(...rowVariants.map((v) => v.price)) : row.price;
       return {
         ...rest,
         price: effectiveBase,
-        ...saleFields(rowSales, effectiveBase),
+        ...saleFields(rowSales, effectiveBase, { variantId: lowestVariant?.id, basePrice: minBasePrice }),
         hasVariants: rowVariants.length > 0,
         availableStock: rowVariants.length ? rowVariants.reduce((sum, v) => sum + v.stock, 0) : row.stock,
       };
     };
 
+    const productMinBase = variants.length ? Math.min(...variants.map((v) => v.price)) : product.price;
     return {
       ...details,
-      ...saleFields(flashSales, product.price),
-      variants: variants.map((variant) => ({ ...variant, ...saleFields(flashSales, variant.price) })),
+      ...saleFields(flashSales, product.price, { basePrice: productMinBase }),
+      variants: variants.map((variant) => ({
+        ...variant,
+        ...saleFields(flashSales, variant.price, { variantId: variant.id, basePrice: productMinBase }),
+      })),
       crossSells: crossSells.map(formatCard),
       relatedProducts: relatedRaw.map(formatCard),
     };
@@ -257,10 +316,71 @@ export class ProductsService {
     const byId = new Map(rows.map(({ flashSales, ...row }) => {
       const variant = row.variants.find(({ stock }) => stock > 0) ?? row.variants[0];
       const price = variant?.price ?? row.price;
-      return [row.id, { ...row, price, ...saleFields(flashSales, price) }];
+      const minBasePrice = row.variants.length ? Math.min(...row.variants.map((v) => v.price)) : row.price;
+      return [row.id, { ...row, price, ...saleFields(flashSales, price, { variantId: variant?.id, basePrice: minBasePrice }) }];
     }));
     const products = ids.flatMap((id) => byId.get(id) ?? []);
     const specKeys = Array.from(new Set(products.flatMap((product) => Object.keys(product.specs ?? {}))));
     return { products, specKeys };
+  }
+
+  async findCardsByIds(ids: string[]) {
+    if (!ids.length) return [];
+    const at = new Date();
+    const [rows, ratings] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { id: { in: ids }, isPublished: true },
+        include: {
+          brand: true,
+          category: true,
+          flashSales: activeSales(at),
+          variants: { select: { id: true, stock: true, price: true } },
+        },
+      }),
+      this.prisma.productReview.groupBy({
+        by: ['productId'],
+        where: { productId: { in: ids } },
+        _avg: { rating: true },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const ratingByProduct = new Map(
+      ratings.map((row) => [
+        row.productId,
+        {
+          avgRating: row._avg.rating != null ? Number(row._avg.rating.toFixed(1)) : null,
+          reviewCount: row._count._all,
+        },
+      ]),
+    );
+
+    const byId = new Map(
+      rows.map(({ flashSales, variants, ...product }) => {
+        const lowestVariant = variants.length
+          ? [...variants].sort((a, b) => Number(b.stock > 0) - Number(a.stock > 0) || a.price - b.price)[0]
+          : undefined;
+        const effectiveBase = lowestVariant?.price ?? product.price;
+        const minBasePrice = variants.length ? Math.min(...variants.map((v) => v.price)) : product.price;
+        const rating = ratingByProduct.get(product.id);
+        return [
+          product.id,
+          {
+            ...product,
+            price: effectiveBase,
+            ...saleFields(flashSales, effectiveBase, { variantId: lowestVariant?.id, basePrice: minBasePrice }),
+            avgRating: rating?.avgRating ?? null,
+            reviewCount: rating?.reviewCount ?? 0,
+            hasVariants: variants.length > 0,
+            availableStock: variants.length ? variants.reduce((sum, v) => sum + v.stock, 0) : product.stock,
+          },
+        ];
+      }),
+    );
+
+    return ids.flatMap((id) => {
+      const card = byId.get(id);
+      return card ? [card] : [];
+    });
   }
 }

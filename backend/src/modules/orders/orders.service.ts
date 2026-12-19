@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { OrderStatus, PaymentProvider, PaymentStatus, Prisma, ReturnStatus, Role, StockMovementKind } from '@prisma/client';
 import { createHash, randomBytes } from 'crypto';
 import { isUUID } from 'class-validator';
@@ -6,6 +6,7 @@ import { SessionUser } from '../auth/auth.guards';
 import { MailService } from '../notifications/mail.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { warrantyEndDate } from '../warranty/warranty.service';
 import { CreateOrderDto, OrderLineDto, ReturnDecisionDto, StaffOrdersQuery } from './orders.dto';
 import { normalizePhone } from './phone';
 
@@ -23,15 +24,55 @@ const transitions: Record<OrderStatus, OrderStatus[]> = {
   COMPLETED: [],
   CANCELLED: [],
 };
-const SHIPPING_FEE = 30_000;
+const HUB_PROVINCE_IDS = new Set([201, 203, 205, 207, 220, 224]);
+const HUB_PROVINCE_NAMES = ['ha noi', 'da nang', 'binh duong', 'dong nai', 'can tho', 'hai phong'];
+const FREE_SHIPPING_THRESHOLD = 5_000_000;
+
+function normalizeRegion(value?: string | null) {
+  return (value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+}
+
+function calculateRegionalShippingFee(
+  address: { provinceId?: number; provinceName?: string } | undefined,
+  totalAmount: number,
+  totalUnits: number,
+  carrier?: string,
+) {
+  if (totalAmount >= FREE_SHIPPING_THRESHOLD) return 0;
+  const norm = normalizeRegion(address?.provinceName);
+  const pid = address?.provinceId ?? 0;
+  let base = 45_000;
+  if (pid === 202 || norm.includes('ho chi minh') || norm === 'hcm' || norm === 'tphcm') {
+    base = carrier === 'GHTK' ? 25_000 : 30_000;
+  } else if (HUB_PROVINCE_IDS.has(pid) || HUB_PROVINCE_NAMES.some((hub) => norm.includes(hub))) {
+    base = carrier === 'GHTK' ? 32_000 : 35_000;
+  } else if (!norm) {
+    base = 30_000;
+  }
+  const extraUnits = Math.max(0, totalUnits - 3);
+  const surcharge = Math.min(30_000, extraUnits * 5_000);
+  return base + surcharge;
+}
+
 const incompleteStatuses: OrderStatus[] = ['PENDING', 'CONFIRMED', 'PROCESSING'];
 const payableCodStatuses: OrderStatus[] = ['SHIPPING', 'COMPLETED'];
+const onlinePaymentProviders: PaymentProvider[] = [PaymentProvider.BANK_TRANSFER, PaymentProvider.MOMO, PaymentProvider.VNPAY];
+const DEFAULT_PAYMENT_TIMEOUT_MINUTES = 30;
+const DEFAULT_SWEEP_INTERVAL_MS = 60_000;
 
 type StockLine = { productId: string | null; variantId: string | null; quantity: number; flashSaleId?: string | null };
 
 @Injectable()
-export class OrdersService {
+export class OrdersService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(OrdersService.name);
+  private expiryTimer: NodeJS.Timeout | null = null;
+  private sweeping = false;
 
   constructor(
     private prisma: PrismaService,
@@ -39,12 +80,103 @@ export class OrdersService {
     private payments: PaymentsService,
   ) {}
 
-  quote(dto: CreateOrderDto) {
+  onModuleInit() {
+    if (process.env.NODE_ENV === 'test' || process.env.DISABLE_ORDER_EXPIRY_SWEEPER === '1') return;
+    const intervalMs = Math.max(15_000, Number(process.env.ORDER_EXPIRY_SWEEP_MS) || DEFAULT_SWEEP_INTERVAL_MS);
+    this.expiryTimer = setInterval(() => {
+      if (this.sweeping) return;
+      this.sweeping = true;
+      void this.expireStaleOnlineOrders()
+        .catch((err) => this.logger.warn(`Lỗi quét đơn thanh toán quá hạn: ${err instanceof Error ? err.message : String(err)}`))
+        .finally(() => { this.sweeping = false; });
+    }, intervalMs);
+    this.expiryTimer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.expiryTimer) {
+      clearInterval(this.expiryTimer);
+      this.expiryTimer = null;
+    }
+  }
+
+  async expireStaleOnlineOrders(timeoutMinutes?: number): Promise<number> {
+    const minutes = Math.max(
+      5,
+      timeoutMinutes ?? (Number(process.env.ORDER_PAYMENT_TIMEOUT_MINUTES) || DEFAULT_PAYMENT_TIMEOUT_MINUTES),
+    );
+    const cutoff = new Date(Date.now() - minutes * 60_000);
+    const candidates = await this.prisma.order.findMany({
+      where: {
+        status: OrderStatus.PENDING,
+        paymentStatus: PaymentStatus.PENDING,
+        paymentProvider: { in: onlinePaymentProviders },
+        createdAt: { lt: cutoff },
+      },
+      select: { id: true, orderCode: true },
+      take: 50,
+      orderBy: { createdAt: 'asc' },
+    });
+    if (!candidates.length) return 0;
+
+    let expiredCount = 0;
+    for (const candidate of candidates) {
+      const didExpire = await this.inTransaction(async (tx) => {
+        const order = await tx.order.findUnique({ where: { id: candidate.id }, include: orderDetails });
+        if (
+          !order ||
+          order.status !== OrderStatus.PENDING ||
+          order.paymentStatus !== PaymentStatus.PENDING ||
+          !onlinePaymentProviders.includes(order.paymentProvider) ||
+          order.createdAt >= cutoff
+        ) {
+          return false;
+        }
+        if (order.inventoryAllocated) {
+          await this.restock(tx, order.id, order.items, null, 'Tự động hủy đơn quá hạn thanh toán', true);
+          if (order.voucherCode) {
+            await tx.voucher.updateMany({
+              where: { code: order.voucherCode, usedCount: { gt: 0 } },
+              data: { usedCount: { decrement: 1 } },
+            });
+          }
+        }
+        await tx.order.update({
+          where: { id: order.id },
+          data: {
+            status: OrderStatus.CANCELLED,
+            paymentStatus: PaymentStatus.FAILED,
+            inventoryAllocated: false,
+            statusEvents: {
+              create: {
+                status: OrderStatus.CANCELLED,
+                note: `Tự động hủy do quá hạn thanh toán (${minutes} phút)`,
+              },
+            },
+          },
+        });
+        return true;
+      });
+      if (didExpire) expiredCount++;
+    }
+    if (expiredCount > 0) {
+      this.logger.log(`Đã tự động hủy và hoàn kho ${expiredCount} đơn thanh toán trực tuyến quá hạn (${minutes} phút).`);
+    }
+    return expiredCount;
+  }
+
+  quote(dto: CreateOrderDto, user?: SessionUser) {
+    if (user && user.role !== Role.CUSTOMER) {
+      throw new ForbiddenException('Tài khoản quản trị / nhân viên không thể đặt hàng. Vui lòng dùng tài khoản khách hàng.');
+    }
     this.payments.assertAvailable(dto.paymentProvider);
-    return this.inTransaction((tx) => this.calculateOrder(tx, dto, false));
+    return this.inTransaction((tx) => this.calculateOrder(tx, dto, false, user));
   }
 
   async createOrder(dto: CreateOrderDto, user?: SessionUser, headerKey?: string) {
+    if (user && user.role !== Role.CUSTOMER) {
+      throw new ForbiddenException('Tài khoản quản trị / nhân viên không thể đặt hàng. Vui lòng dùng tài khoản khách hàng.');
+    }
     const phone = normalizePhone(dto.recipientPhone);
     if (phone.length < 9 || phone.length > 15) throw new BadRequestException('Số điện thoại không hợp lệ');
     if (headerKey && !isUUID(headerKey)) throw new BadRequestException('Mã gửi lại đơn không hợp lệ');
@@ -64,7 +196,7 @@ export class OrdersService {
         }
 
         this.payments.assertAvailable(dto.paymentProvider);
-        const { items, ...totals } = await this.calculateOrder(tx, dto, true);
+        const { items, ...totals } = await this.calculateOrder(tx, dto, true, user);
         if (dto.expectedFinalAmount != null && totals.finalAmount !== dto.expectedFinalAmount) {
           throw new ConflictException('Tổng tiền đã thay đổi. Vui lòng kiểm tra lại đơn');
         }
@@ -133,24 +265,7 @@ export class OrdersService {
     if (order.userId || normalized.length < 9 || normalized !== normalizePhone(order.recipientPhone)) {
       throw new NotFoundException('Không tìm thấy đơn hàng');
     }
-    return {
-      id: order.id,
-      orderCode: order.orderCode,
-      status: order.status,
-      paymentStatus: order.paymentStatus,
-      paymentProvider: order.paymentProvider,
-      shippingCarrier: order.shippingCarrier,
-      shippingTrackingCode: order.shippingTrackingCode,
-      createdAt: order.createdAt,
-      updatedAt: order.updatedAt,
-      totalAmount: order.totalAmount,
-      shippingFee: order.shippingFee,
-      discountAmount: order.discountAmount,
-      addonAmount: order.addonAmount,
-      finalAmount: order.finalAmount,
-      items: order.items.map(({ productName, sku, price, quantity }) => ({ productName, sku, price, quantity })),
-      statusEvents: order.statusEvents.map(({ status, createdAt }) => ({ status, createdAt })),
-    };
+    return this.redactGuest(order);
   }
 
   async findByUser(userId: string, requestUser?: SessionUser) {
@@ -183,6 +298,47 @@ export class OrdersService {
     return this.changeStatus(orderId, OrderStatus.CANCELLED, userId, reason, true);
   }
 
+  cancelGuest(code: string, phone: string, reason: string) {
+    if (typeof code !== 'string' || !/^ORD-[A-Z0-9-]{3,40}$/i.test(code.trim())) {
+      throw new NotFoundException('Không tìm thấy đơn hàng hoặc số điện thoại chưa khớp');
+    }
+    const normalized = normalizePhone(phone);
+    if (normalized.length < 9) {
+      throw new NotFoundException('Không tìm thấy đơn hàng hoặc số điện thoại chưa khớp');
+    }
+    return this.inTransaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { orderCode: code.trim().toUpperCase() },
+        include: orderDetails,
+      });
+      if (!order || order.userId || normalized !== normalizePhone(order.recipientPhone)) {
+        throw new NotFoundException('Không tìm thấy đơn hàng hoặc số điện thoại chưa khớp');
+      }
+      if (order.status === OrderStatus.CANCELLED) return this.redactGuest(order);
+      const eligibility = this.evaluateBuyerCancel(order);
+      if (!eligibility.allowed) throw new ConflictException(eligibility.message);
+      if (order.inventoryAllocated) {
+        await this.restock(tx, order.id, order.items, null, 'Khách hủy đơn hàng', true);
+        if (order.voucherCode) {
+          await tx.voucher.updateMany({
+            where: { code: order.voucherCode, usedCount: { gt: 0 } },
+            data: { usedCount: { decrement: 1 } },
+          });
+        }
+      }
+      const updated = await tx.order.update({
+        where: { id: order.id },
+        data: {
+          status: OrderStatus.CANCELLED,
+          inventoryAllocated: false,
+          statusEvents: { create: { status: OrderStatus.CANCELLED, actorId: null, note: reason } },
+        },
+        include: orderDetails,
+      });
+      return this.redactGuest(updated);
+    });
+  }
+
   requestReturn(orderId: string, userId: string, reason: string) {
     return this.inTransaction(async (tx) => {
       const order = await tx.order.findFirst({ where: { id: orderId, userId }, include: { returnRequest: true } });
@@ -197,15 +353,16 @@ export class OrdersService {
     return this.inTransaction(async (tx) => {
       const order = await tx.order.findUnique({ where: { id: orderId }, include: orderDetails });
       if (!order?.returnRequest) throw new NotFoundException('Không tìm thấy yêu cầu đổi trả');
-      if (order.returnRequest.status === dto.status) return order.returnRequest;
+      if (order.returnRequest.status === dto.status) return { ...order.returnRequest, orderCode: order.orderCode };
       if (order.returnRequest.status !== ReturnStatus.REQUESTED) throw new ConflictException('Yêu cầu đã được xử lý');
       if (dto.status === ReturnStatus.APPROVED && dto.restock && order.inventoryAllocated) {
         await this.restock(tx, order.id, order.items, actorId, 'Đổi trả đã kiểm tra', false);
       }
-      return tx.orderReturn.update({
+      const updated = await tx.orderReturn.update({
         where: { orderId },
         data: { status: dto.status, decisionNote: dto.note },
       });
+      return { ...updated, orderCode: order.orderCode };
     });
   }
 
@@ -216,6 +373,28 @@ export class OrdersService {
   confirmRefund(orderId: string, actorId: string, reference?: string) {
     if (!reference) throw new BadRequestException('Cần mã hoặc nội dung xác nhận hoàn tiền');
     return this.recordManualPayment(orderId, actorId, PaymentStatus.REFUNDED, reference);
+  }
+
+  async logAudit(
+    actor: { id: string; email: string },
+    entry: { action: string; resourceId: string; summary: string; metadata?: Record<string, unknown>; ip?: string },
+  ) {
+    try {
+      await this.prisma.adminAuditLog.create({
+        data: {
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: entry.action,
+          resource: 'order',
+          resourceId: entry.resourceId,
+          summary: entry.summary.slice(0, 300),
+          metadata: (entry.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
+          ip: entry.ip?.slice(0, 64) ?? null,
+        },
+      });
+    } catch {
+      // Never block an already-committed order mutation if audit persistence temporarily fails.
+    }
   }
 
   private recordManualPayment(orderId: string, actorId: string, target: PaymentStatus, reference?: string) {
@@ -248,8 +427,57 @@ export class OrdersService {
         orderId, provider: order.paymentProvider, status: target, amount: order.finalAmount,
         transactionNo: reference, payload: { actorId, method: 'manual-reconciliation' },
       } });
-      return this.redact(await tx.order.update({ where: { id: orderId }, data: { paymentStatus: target }, include: orderDetails }));
+      const shouldAutoConfirm =
+        target === PaymentStatus.SUCCESS &&
+        order.paymentProvider === PaymentProvider.BANK_TRANSFER &&
+        order.status === OrderStatus.PENDING;
+      return this.redact(await tx.order.update({
+        where: { id: orderId },
+        data: {
+          paymentStatus: target,
+          ...(shouldAutoConfirm
+            ? {
+                status: OrderStatus.CONFIRMED,
+                statusEvents: {
+                  create: {
+                    status: OrderStatus.CONFIRMED,
+                    actorId,
+                    note: `Đã xác nhận chuyển khoản · Mã đối soát: ${reference}`,
+                  },
+                },
+              }
+            : {}),
+        },
+        include: orderDetails,
+      }));
     });
+  }
+
+  private evaluateBuyerCancel(order: {
+    status: OrderStatus;
+    paymentProvider: PaymentProvider;
+    paymentStatus: PaymentStatus;
+    shippingTrackingCode?: string | null;
+  }): { allowed: boolean; message?: string } {
+    if (order.status === OrderStatus.CANCELLED) {
+      return { allowed: false, message: 'Đơn hàng đã được hủy trước đó' };
+    }
+    if (order.paymentStatus === PaymentStatus.SUCCESS) {
+      return { allowed: false, message: 'Đơn hàng đã thanh toán. Vui lòng liên hệ CSKH để được hỗ trợ hủy và hoàn tiền.' };
+    }
+    if (order.shippingTrackingCode) {
+      return { allowed: false, message: 'Đơn hàng đã tạo mã vận đơn bàn giao vận chuyển nên không thể tự hủy.' };
+    }
+    if (order.status === OrderStatus.PENDING) {
+      return { allowed: true };
+    }
+    if (order.status === OrderStatus.CONFIRMED && order.paymentProvider === PaymentProvider.COD) {
+      return { allowed: true };
+    }
+    if (order.status === OrderStatus.PROCESSING || order.status === OrderStatus.SHIPPING) {
+      return { allowed: false, message: 'Đơn hàng đang đóng gói hoặc đã giao cho đơn vị vận chuyển nên không thể tự hủy.' };
+    }
+    return { allowed: false, message: 'Không thể tự hủy đơn ở trạng thái hiện tại.' };
   }
 
   private changeStatus(orderId: string, status: OrderStatus, actorId: string, note: string, ownOnly: boolean) {
@@ -257,7 +485,10 @@ export class OrdersService {
       const order = await tx.order.findUnique({ where: { id: orderId }, include: orderDetails });
       if (!order || (ownOnly && order.userId !== actorId)) throw new NotFoundException('Không tìm thấy đơn hàng');
       if (order.status === status) return this.redact(order);
-      if (!transitions[order.status].includes(status) || (ownOnly && order.status !== OrderStatus.PENDING)) {
+      if (ownOnly && status === OrderStatus.CANCELLED) {
+        const eligibility = this.evaluateBuyerCancel(order);
+        if (!eligibility.allowed) throw new ConflictException(eligibility.message);
+      } else if (!transitions[order.status].includes(status) || (ownOnly && order.status !== OrderStatus.PENDING)) {
         throw new ConflictException('Không thể thực hiện thao tác ở trạng thái đơn hiện tại');
       }
       if (status === OrderStatus.CANCELLED) {
@@ -271,21 +502,64 @@ export class OrdersService {
       )) {
         throw new ConflictException('Đơn chưa xác nhận thanh toán hoặc đã hoàn tiền');
       }
+      const completedAt = status === OrderStatus.COMPLETED ? new Date() : undefined;
       const updated = await tx.order.update({
         where: { id: order.id },
         data: {
           status,
           inventoryAllocated: status === OrderStatus.CANCELLED ? false : undefined,
-          completedAt: status === OrderStatus.COMPLETED ? new Date() : undefined,
+          completedAt,
           statusEvents: { create: { status, actorId, note } },
         },
         include: orderDetails,
       });
+      if (status === OrderStatus.COMPLETED && completedAt) {
+        await this.issueWarrantyRecords(tx, updated, completedAt);
+      }
       return this.redact(updated);
     });
   }
 
-  private async restock(tx: Prisma.TransactionClient, orderId: string, lines: StockLine[], actorId: string, reason: string, releaseSale: boolean) {
+  private async issueWarrantyRecords(
+    tx: Prisma.TransactionClient,
+    order: {
+      id: string;
+      recipientName: string;
+      recipientPhone: string;
+      items: { productId: string | null; sku: string; quantity: number; warrantyMonths: number | null }[];
+    },
+    completedAt: Date,
+  ) {
+    const existingCount = await tx.warrantyRecord.count({ where: { orderId: order.id } });
+    if (existingCount > 0) return;
+    const year = completedAt.getUTCFullYear();
+    const records: Prisma.WarrantyRecordCreateManyInput[] = [];
+    for (const item of order.items) {
+      if (!item.productId) continue;
+      const months = item.warrantyMonths ?? 12;
+      if (months <= 0) continue;
+      const skuPart = (item.sku || 'ITEM').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 10) || 'ITEM';
+      const units = Math.min(item.quantity, 10);
+      const endDate = warrantyEndDate(completedAt, months);
+      for (let i = 0; i < units; i++) {
+        records.push({
+          serialNumber: `TS-${skuPart}-${year}-${randomBytes(3).toString('hex').toUpperCase()}`,
+          productId: item.productId,
+          orderId: order.id,
+          customerPhone: order.recipientPhone,
+          customerName: order.recipientName,
+          startDate: completedAt,
+          endDate,
+          status: 'ACTIVE',
+        });
+      }
+    }
+    if (records.length) {
+      await tx.warrantyRecord.createMany({ data: records, skipDuplicates: true });
+    }
+  }
+
+  private async restock(tx: Prisma.TransactionClient, orderId: string, lines: StockLine[], actorId: string | null, reason: string, releaseSale: boolean) {
     for (const line of lines) {
       if (releaseSale && line.flashSaleId) await tx.flashSale.updateMany({
         where: { id: line.flashSaleId, soldCount: { gte: line.quantity } },
@@ -303,7 +577,7 @@ export class OrdersService {
     }
   }
 
-  private async calculateOrder(tx: Prisma.TransactionClient, dto: CreateOrderDto, allocate: boolean) {
+  private async calculateOrder(tx: Prisma.TransactionClient, dto: CreateOrderDto, allocate: boolean, user?: SessionUser) {
     const now = new Date();
     const grouped = new Map<string, OrderLineDto>();
     for (const line of dto.items) {
@@ -331,8 +605,22 @@ export class OrdersService {
       if (product.variants.length && !variant) throw new BadRequestException(`Chọn phiên bản cho ${product.name}`);
       const stock = variant ?? product;
       if (stock.stock < line.quantity) throw new ConflictException(`${product.name} không còn đủ hàng`);
-      const sale = sales.find((entry) => entry.productId === product.id &&
-        entry.salePrice < stock.price && (entry.quantityLimit == null || entry.soldCount + line.quantity <= entry.quantityLimit));
+      const minBasePrice = product.variants.length ? Math.min(...product.variants.map((v) => v.price)) : product.price;
+      const candidateSales = sales.filter(
+        (entry) => entry.productId === product.id && (entry.quantityLimit == null || entry.soldCount + line.quantity <= entry.quantityLimit),
+      );
+      const variantSale = variant
+        ? candidateSales.find((entry) => entry.variantId === variant.id && entry.salePrice < stock.price)
+        : undefined;
+      const productSale = candidateSales.find((entry) => {
+        if (entry.variantId != null) return false;
+        const computed = variant && stock.price > minBasePrice ? entry.salePrice + (stock.price - minBasePrice) : entry.salePrice;
+        return computed < stock.price;
+      });
+      const sale = variantSale ?? productSale;
+      const effectivePrice = sale
+        ? (sale.variantId ? sale.salePrice : (variant && stock.price > minBasePrice ? sale.salePrice + (stock.price - minBasePrice) : sale.salePrice))
+        : stock.price;
       if (allocate) {
         const data = { stock: { decrement: line.quantity } };
         const changed = variant
@@ -349,7 +637,7 @@ export class OrdersService {
         flashSaleId: sale?.id,
         quantity: line.quantity,
         sku: stock.sku,
-        price: Math.round(sale?.salePrice ?? stock.price),
+        price: Math.round(effectivePrice),
         warrantyMonths: product.warrantyMonths,
         specs: (variant?.specs ?? product.specs ?? {}) as Prisma.InputJsonValue,
       });
@@ -364,6 +652,24 @@ export class OrdersService {
         throw new BadRequestException('Mã giảm giá không hợp lệ, đã hết hạn hoặc hết lượt');
       }
       if (totalAmount < voucher.minOrderValue) throw new BadRequestException('Giá trị đơn hàng chưa đủ để dùng mã giảm giá');
+      if (voucher.maxPerUser != null) {
+        const phone = normalizePhone(dto.recipientPhone);
+        const identityFilters: Prisma.OrderWhereInput[] = [];
+        if (user?.id) identityFilters.push({ userId: user.id });
+        if (phone.length >= 9) identityFilters.push({ recipientPhone: phone });
+        if (identityFilters.length) {
+          const priorUses = await tx.order.count({
+            where: {
+              voucherCode,
+              status: { not: OrderStatus.CANCELLED },
+              OR: identityFilters,
+            },
+          });
+          if (priorUses >= voucher.maxPerUser) {
+            throw new BadRequestException(`Mỗi khách hàng chỉ được sử dụng mã ${voucherCode} tối đa ${voucher.maxPerUser} lần`);
+          }
+        }
+      }
       const discount = voucher.discountType === 'PERCENT' ? totalAmount * voucher.discountValue / 100 : voucher.discountValue;
       discountAmount = Math.max(0, Math.round(Math.min(discount, voucher.maxDiscount ?? Infinity, totalAmount)));
       if (allocate) await tx.voucher.update({ where: { id: voucher.id }, data: { usedCount: { increment: 1 } } });
@@ -373,8 +679,10 @@ export class OrdersService {
     if (addons.length !== codes.length) throw new BadRequestException('Một dịch vụ đi kèm không còn khả dụng');
     const selectedAddons = addons.map(({ name, code, price }) => ({ name, code, price: Math.round(price) }));
     const addonAmount = selectedAddons.reduce((sum, addon) => sum + addon.price, 0);
-    return { items, totalAmount, shippingFee: SHIPPING_FEE, discountAmount, addonAmount, selectedAddons, voucherCode,
-      finalAmount: totalAmount + SHIPPING_FEE + addonAmount - discountAmount };
+    const totalUnits = items.reduce((sum, item) => sum + item.quantity, 0);
+    const shippingFee = calculateRegionalShippingFee(dto.shippingAddress, totalAmount, totalUnits, dto.shippingCarrier);
+    return { items, totalAmount, shippingFee, discountAmount, addonAmount, selectedAddons, voucherCode,
+      finalAmount: totalAmount + shippingFee + addonAmount - discountAmount };
   }
 
   private async inTransaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
@@ -391,5 +699,26 @@ export class OrdersService {
   private redact<T extends { idempotencyKey: string | null; inventoryAllocated: boolean }>(order: T) {
     const { idempotencyKey, inventoryAllocated, ...result } = order;
     return result;
+  }
+
+  private redactGuest(order: Prisma.OrderGetPayload<{ include: typeof orderDetails }>) {
+    return {
+      id: order.id,
+      orderCode: order.orderCode,
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      paymentProvider: order.paymentProvider,
+      shippingCarrier: order.shippingCarrier,
+      shippingTrackingCode: order.shippingTrackingCode,
+      createdAt: order.createdAt,
+      updatedAt: order.updatedAt,
+      totalAmount: order.totalAmount,
+      shippingFee: order.shippingFee,
+      discountAmount: order.discountAmount,
+      addonAmount: order.addonAmount,
+      finalAmount: order.finalAmount,
+      items: order.items.map(({ productName, sku, price, quantity }) => ({ productName, sku, price, quantity })),
+      statusEvents: order.statusEvents.map(({ status, createdAt }) => ({ status, createdAt })),
+    };
   }
 }

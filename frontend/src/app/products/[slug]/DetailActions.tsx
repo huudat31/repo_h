@@ -1,15 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Minus, Plus, ShieldCheck, ShoppingBag } from 'lucide-react';
+import { ArrowUpRight, Eye, Minus, Plus, Scale, ShieldCheck, ShoppingBag } from 'lucide-react';
 import FavoriteButton from '@/components/buyer/FavoriteButton';
 import ProductSpecsTable from '@/components/ProductSpecsTable';
 import type { ProductCardProps } from '@/components/ProductCard';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { showToast } from '@/components/ui/ToastProvider';
 import { addToCart, getCart, MAX_CART_QUANTITY } from '@/lib/cart-store';
+import { addToCompare, getCompareList, removeFromCompare } from '@/lib/compare-store';
 import { formatPrice } from '@/lib/formatters';
+import { getStoredUser, isOperatorRole, operatorHomeFor, SESSION_EVENT, type SessionUser } from '@/lib/session';
 
 export type DetailProduct = ProductCardProps['product'] & {
   sku: string;
@@ -36,6 +39,8 @@ export default function DetailActions({ product }: { product: DetailProduct }) {
   const [variantId, setVariantId] = useState(() => variants.find((variant) => variant.stock > 0)?.id ?? variants[0]?.id);
   const [quantity, setQuantity] = useState(1);
   const [message, setMessage] = useState('');
+  const [comparing, setComparing] = useState(false);
+  const [operatorRole, setOperatorRole] = useState<SessionUser['role'] | null>(null);
   const variant = variants.find((item) => item.id === variantId);
   const basePrice = variant?.price ?? product.price;
   const selected = variant ?? product;
@@ -47,6 +52,49 @@ export default function DetailActions({ product }: { product: DetailProduct }) {
   const comparePrice = onSale ? basePrice : variant ? null : product.originalPrice;
   const stock = variant?.stock ?? product.stock;
   const specs = { ...product.specs, ...variant?.specs };
+  const isOperator = Boolean(operatorRole);
+  const operatorHome = operatorHomeFor(operatorRole);
+
+  useEffect(() => {
+    const syncCompare = () => setComparing(getCompareList().some((item) => item.id === product.id));
+    const syncRole = () => {
+      const role = getStoredUser()?.role;
+      setOperatorRole(isOperatorRole(role) ? role : null);
+    };
+    syncCompare();
+    syncRole();
+    window.addEventListener('compare_updated', syncCompare);
+    window.addEventListener(SESSION_EVENT, syncRole);
+    window.addEventListener('storage', syncRole);
+    return () => {
+      window.removeEventListener('compare_updated', syncCompare);
+      window.removeEventListener(SESSION_EVENT, syncRole);
+      window.removeEventListener('storage', syncRole);
+    };
+  }, [product.id]);
+
+  function toggleCompare() {
+    if (comparing) {
+      removeFromCompare(product.id);
+      showToast('Đã bỏ sản phẩm khỏi danh sách so sánh.', 'info');
+      return;
+    }
+    const result = addToCompare({
+      id: product.id,
+      name: product.name,
+      slug: product.slug,
+      price,
+      image: product.images?.[0] ?? '',
+      brandName: product.brand?.name,
+      categoryId: product.categoryId ?? product.category?.id,
+      specs,
+    });
+    if (!result.success) {
+      if (result.message) showToast(result.message, 'error');
+    } else {
+      showToast('Đã thêm vào danh sách so sánh.', 'info');
+    }
+  }
 
   function add(checkout: boolean) {
     const id = variant?.id ?? product.id;
@@ -85,7 +133,24 @@ export default function DetailActions({ product }: { product: DetailProduct }) {
             Mã sản phẩm: <span className="font-mono font-medium text-store-ink">{variant?.sku ?? product.sku}</span>
           </p>
         </div>
-        <FavoriteButton productId={product.id} />
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            title={comparing ? 'Bỏ khỏi so sánh' : 'So sánh sản phẩm'}
+            aria-label={comparing ? 'Bỏ khỏi danh sách so sánh' : 'Thêm vào danh sách so sánh'}
+            aria-pressed={comparing}
+            onClick={toggleCompare}
+            className={`inline-flex h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors duration-150 ${
+              comparing
+                ? 'border-store-primary bg-store-primary text-white'
+                : 'border-store-border bg-white text-store-ink hover:border-store-primary/40 hover:bg-store-secondary/60 hover:text-store-primary'
+            }`}
+          >
+            <Scale className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">{comparing ? 'Đang so sánh' : 'So sánh'}</span>
+          </button>
+          {!isOperator && <FavoriteButton productId={product.id} />}
+        </div>
       </div>
 
       {(product.shortDescription || product.description) && (
@@ -151,41 +216,64 @@ export default function DetailActions({ product }: { product: DetailProduct }) {
         </fieldset>
       )}
 
-      <div className="flex flex-wrap items-center gap-4">
-        <label htmlFor="product-quantity" className="text-sm font-medium text-store-ink">Số lượng</label>
-        <div className="inline-flex items-center overflow-hidden rounded-lg border border-store-border-strong bg-white">
-          <button
-            type="button"
-            className="grid h-11 w-11 place-items-center text-store-ink transition-colors hover:bg-store-subtle disabled:opacity-45"
-            aria-label="Giảm số lượng"
-            disabled={quantity <= 1 || stock === 0}
-            onClick={() => setQuantity(quantity - 1)}
+      {isOperator && operatorHome ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-3.5 text-sm text-slate-800">
+          <div className="flex items-start gap-2.5">
+            <Eye className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" aria-hidden="true" />
+            <p className="leading-relaxed">
+              <strong>Chế độ xem trước ({operatorRole === 'ADMIN' ? 'Quản trị viên' : 'Nhân viên'})</strong>
+              <span className="block text-xs text-slate-600">
+                Nút thêm giỏ hàng và đặt mua chỉ hiển thị với khách hàng.
+              </span>
+            </p>
+          </div>
+          <Link
+            href={operatorHome}
+            className="inline-flex h-9 items-center gap-1 rounded-lg bg-indigo-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-700"
           >
-            <Minus className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <output id="product-quantity" className="min-w-10 text-center text-sm font-semibold tabular-nums text-store-ink">
-            {quantity}
-          </output>
-          <button
-            type="button"
-            className="grid h-11 w-11 place-items-center text-store-ink transition-colors hover:bg-store-subtle disabled:opacity-45"
-            aria-label="Tăng số lượng"
-            disabled={quantity >= Math.min(stock, MAX_CART_QUANTITY)}
-            onClick={() => setQuantity(quantity + 1)}
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-          </button>
+            {operatorRole === 'ADMIN' ? 'Về trang quản trị' : 'Về trang vận hành'}
+            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
         </div>
-      </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-4">
+            <label htmlFor="product-quantity" className="text-sm font-medium text-store-ink">Số lượng</label>
+            <div className="inline-flex items-center overflow-hidden rounded-lg border border-store-border-strong bg-white">
+              <button
+                type="button"
+                className="grid h-11 w-11 place-items-center text-store-ink transition-colors hover:bg-store-subtle disabled:opacity-45"
+                aria-label="Giảm số lượng"
+                disabled={quantity <= 1 || stock === 0}
+                onClick={() => setQuantity(quantity - 1)}
+              >
+                <Minus className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <output id="product-quantity" className="min-w-10 text-center text-sm font-semibold tabular-nums text-store-ink">
+                {quantity}
+              </output>
+              <button
+                type="button"
+                className="grid h-11 w-11 place-items-center text-store-ink transition-colors hover:bg-store-subtle disabled:opacity-45"
+                aria-label="Tăng số lượng"
+                disabled={quantity >= Math.min(stock, MAX_CART_QUANTITY)}
+                onClick={() => setQuantity(quantity + 1)}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <button type="button" className="store-button-primary" disabled={stock <= 0} onClick={() => add(false)}>
-          <ShoppingBag className="h-4 w-4" aria-hidden="true" /> Thêm vào giỏ
-        </button>
-        <button type="button" className="store-button-secondary" disabled={stock <= 0} onClick={() => add(true)}>
-          Mua ngay
-        </button>
-      </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <button type="button" className="store-button-primary" disabled={stock <= 0} onClick={() => add(false)}>
+              <ShoppingBag className="h-4 w-4" aria-hidden="true" /> Thêm vào giỏ
+            </button>
+            <button type="button" className="store-button-secondary" disabled={stock <= 0} onClick={() => add(true)}>
+              Mua ngay
+            </button>
+          </div>
+        </>
+      )}
 
       {message && (
         <p role="status" className="rounded-lg border border-store-primary/20 bg-store-secondary/60 px-3.5 py-2.5 text-sm font-medium text-store-ink">

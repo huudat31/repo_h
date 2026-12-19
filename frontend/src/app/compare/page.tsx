@@ -90,7 +90,7 @@ export default function ComparePage() {
     : keys;
 
   return (
-    <div className="mx-auto min-h-[25rem] max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-10">
+    <div className="mx-auto min-h-[25rem] max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 sm:py-10">
       <div className="space-y-2">
         <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: 'So sánh sản phẩm' }]} />
         <div className="flex flex-wrap items-center justify-between gap-3">

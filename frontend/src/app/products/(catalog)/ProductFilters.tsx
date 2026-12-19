@@ -3,8 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ChevronDown, SlidersHorizontal } from 'lucide-react';
-import { fieldClass } from '@/components/AddressFields';
+import { Check, ChevronDown, SlidersHorizontal, Star, Zap } from 'lucide-react';
 
 export type Facets = {
   brands: { name: string; slug: string; count?: number }[];
@@ -13,69 +12,136 @@ export type Facets = {
 
 const sortOptions = [
   ['newest', 'Mới nhất'],
-  ['best_selling', 'Bán chạy nhất'],
-  ['price_asc', 'Giá thấp đến cao'],
-  ['price_desc', 'Giá cao đến thấp'],
-  ['rating_desc', 'Đánh giá cao nhất'],
-];
+  ['best_selling', 'Bán chạy'],
+  ['price_asc', 'Giá thấp → cao'],
+  ['price_desc', 'Giá cao → thấp'],
+  ['rating_desc', 'Đánh giá cao'],
+] as const;
+
+const pricePresets = [
+  { label: 'Dưới 1 triệu', min: '', max: '1000000' },
+  { label: '1 – 3 triệu', min: '1000000', max: '3000000' },
+  { label: '3 – 10 triệu', min: '3000000', max: '10000000' },
+  { label: 'Trên 10 triệu', min: '10000000', max: '' },
+] as const;
+
+function buildUrl(initial: Record<string, string>, patch: Record<string, string | null>) {
+  const next = new URLSearchParams(initial);
+  next.delete('page');
+  for (const [key, value] of Object.entries(patch)) {
+    if (!value) next.delete(key);
+    else next.set(key, value);
+  }
+  return next.size ? `/products?${next}` : '/products';
+}
 
 export function ProductSort({ initial }: { initial: Record<string, string> }) {
   const router = useRouter();
+  const currentSort = initial.sort ?? 'newest';
+
+  function selectSort(value: string) {
+    router.push(buildUrl(initial, { sort: value === 'newest' ? null : value }));
+  }
+
   return (
-    <label className="flex items-center gap-2 text-sm font-medium text-store-muted">
-      <span className="whitespace-nowrap">Sắp xếp theo</span>
-      <select
-        className={`${fieldClass} w-auto bg-store-surface font-medium`}
-        value={initial.sort ?? 'newest'}
-        onChange={(event) => {
-          const params = new URLSearchParams(initial);
-          params.delete('page');
-          if (event.target.value === 'newest') params.delete('sort');
-          else params.set('sort', event.target.value);
-          router.push(params.size ? `/products?${params}` : '/products');
-        }}
-      >
-        {sortOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-    </label>
+    <>
+      {/* Desktop segmented sort pills */}
+      <div className="hidden items-center gap-1 md:flex" role="group" aria-label="Sắp xếp sản phẩm">
+        {sortOptions.map(([value, label]) => {
+          const active = currentSort === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              onClick={() => selectSort(value)}
+              className={`h-8 rounded-full px-3 text-xs font-semibold transition-all duration-150 ${
+                active
+                  ? 'bg-store-ink text-white shadow-sm'
+                  : 'text-store-muted hover:bg-store-subtle hover:text-store-ink'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Mobile compact select */}
+      <label className="flex items-center gap-2 text-xs font-medium text-store-muted md:hidden">
+        <span>Sắp xếp</span>
+        <select
+          aria-label="Sắp xếp theo"
+          className="h-9 rounded-lg border border-store-border-strong bg-white px-2.5 text-xs font-semibold text-store-ink focus:border-store-primary focus:outline-none"
+          value={currentSort}
+          onChange={(e) => selectSort(e.target.value)}
+        >
+          {sortOptions.map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
+        </select>
+      </label>
+    </>
   );
 }
 
 export default function ProductFilters({ initial, facets }: { initial: Record<string, string>; facets?: Facets }) {
   const router = useRouter();
   const [expanded, setExpanded] = useState(false);
+  const [showAllBrands, setShowAllBrands] = useState(false);
   const [error, setError] = useState('');
-  const active = Object.keys(initial).filter((key) => !['search', 'sort', 'page'].includes(key)).length;
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const parameters = new URLSearchParams();
-    if (initial.search) parameters.set('search', initial.search);
-    if (initial.sort) parameters.set('sort', initial.sort);
-    for (const [name, value] of Array.from(new FormData(event.currentTarget))) {
-      if (typeof value === 'string' && value.trim()) parameters.set(name, value.trim());
+  const activeCount = Object.keys(initial).filter((key) => !['search', 'sort', 'page'].includes(key)).length;
+  const brands = facets?.brands ?? [];
+  const visibleBrands = showAllBrands ? brands : brands.slice(0, 8);
+
+  const categories = facets?.categories ?? [];
+  const topCategories = categories.filter((c) => !c.parentId);
+  const childrenByParent = new Map<string, typeof categories>();
+  for (const c of categories) {
+    if (c.parentId) {
+      const list = childrenByParent.get(c.parentId) ?? [];
+      list.push(c);
+      childrenByParent.set(c.parentId, list);
     }
-    for (const [min, max, name] of [['minPrice', 'maxPrice', 'giá'], ['minPower', 'maxPower', 'công suất']]) {
-      const from = parameters.get(min);
-      const to = parameters.get(max);
-      if (from !== null && to !== null && Number(from) > Number(to)) {
-        setError(`Giá trị ${name} tối thiểu phải nhỏ hơn hoặc bằng giá trị tối đa.`);
-        return;
-      }
-    }
-    setError('');
-    setExpanded(false);
-    router.push(parameters.size ? `/products?${parameters}` : '/products');
   }
 
-  const badge = active > 0 ? (
-    <span className="rounded-full bg-store-secondary px-2.5 py-0.5 text-xs font-semibold text-store-primary">
-      {active} đang áp dụng
-    </span>
-  ) : null;
+  function applyPatch(patch: Record<string, string | null>) {
+    setError('');
+    setExpanded(false);
+    router.push(buildUrl(initial, patch));
+  }
+
+  function submitRanges(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const minPrice = String(form.get('minPrice') ?? '').trim();
+    const maxPrice = String(form.get('maxPrice') ?? '').trim();
+    const minPower = String(form.get('minPower') ?? '').trim();
+    const maxPower = String(form.get('maxPower') ?? '').trim();
+
+    if (minPrice && maxPrice && Number(minPrice) > Number(maxPrice)) {
+      setError('Giá tối thiểu phải nhỏ hơn hoặc bằng giá tối đa.');
+      return;
+    }
+    if (minPower && maxPower && Number(minPower) > Number(maxPower)) {
+      setError('Công suất tối thiểu phải nhỏ hơn hoặc bằng công suất tối đa.');
+      return;
+    }
+
+    applyPatch({
+      minPrice: minPrice || null,
+      maxPrice: maxPrice || null,
+      minPower: minPower || null,
+      maxPower: maxPower || null,
+    });
+  }
+
+  const inputClass =
+    'h-9 w-full min-w-0 rounded-lg border border-store-border-strong bg-store-surface/70 px-2.5 text-xs text-store-ink placeholder:text-store-muted/70 focus:border-store-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-store-primary/15';
 
   return (
-    <aside className="store-panel lg:sticky lg:top-32">
+    <aside className="rounded-2xl border border-store-border/90 bg-white lg:sticky lg:top-28">
+      {/* Mobile collapsible header */}
       <button
         type="button"
         className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-store-ink lg:hidden"
@@ -85,128 +151,283 @@ export default function ProductFilters({ initial, facets }: { initial: Record<st
       >
         <span className="flex items-center gap-2">
           <SlidersHorizontal className="h-4 w-4 text-store-primary" aria-hidden="true" />
-          Bộ lọc
+          Bộ lọc sản phẩm
+          {activeCount > 0 && (
+            <span className="rounded-full bg-store-ink px-2 py-0.5 text-[11px] font-semibold text-white">
+              {activeCount}
+            </span>
+          )}
         </span>
-        <span className="flex items-center gap-2">
-          {badge}
-          <ChevronDown className={`h-4 w-4 text-store-muted transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
-        </span>
+        <ChevronDown
+          className={`h-4 w-4 text-store-muted transition-transform ${expanded ? 'rotate-180' : ''}`}
+          aria-hidden="true"
+        />
       </button>
 
-      <div className="hidden items-center justify-between gap-2 px-4 py-3.5 lg:flex">
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-store-ink">
+      {/* Desktop clean header */}
+      <div className="hidden items-center justify-between border-b border-store-border/80 px-4 py-3.5 lg:flex">
+        <h2 className="flex items-center gap-2 text-sm font-bold tracking-tight text-store-ink">
           <SlidersHorizontal className="h-4 w-4 text-store-primary" aria-hidden="true" />
           Bộ lọc
         </h2>
-        {badge}
+        {(activeCount > 0 || initial.search) && (
+          <Link href="/products" className="text-xs font-semibold text-store-primary hover:underline underline-offset-4">
+            Đặt lại
+          </Link>
+        )}
       </div>
 
-      <form
+      <div
         id="product-filters"
-        className={`${expanded ? 'block' : 'hidden'} space-y-4 border-t border-store-border p-4 text-sm lg:block`}
-        onSubmit={submit}
-        key={JSON.stringify(initial)}
+        className={`${expanded ? 'block' : 'hidden'} divide-y divide-store-border/75 text-sm lg:block`}
       >
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
-          <label className="store-label">
-            <span>Danh mục</span>
-            <select name="categoryId" defaultValue={initial.categoryId ?? ''} className={fieldClass} disabled={!facets}>
-              <option value="">Tất cả danh mục</option>
-              {(() => {
-                const list = facets?.categories ?? [];
-                const top = list.filter((c) => !c.parentId);
-                const childrenByParent = new Map<string, typeof list>();
-                for (const c of list) {
-                  if (c.parentId) {
-                    const group = childrenByParent.get(c.parentId) ?? [];
-                    group.push(c);
-                    childrenByParent.set(c.parentId, group);
-                  }
-                }
-                if (!top.length) return list.map(({ id, name }) => <option key={id} value={id}>{name}</option>);
-                return top.flatMap((parent) => [
-                  <option key={parent.id} value={parent.id}>{parent.name}</option>,
-                  ...(childrenByParent.get(parent.id) ?? []).map((child) => (
-                    <option key={child.id} value={child.id}>— {child.name}</option>
-                  )),
-                ]);
-              })()}
-            </select>
-          </label>
-          <label className="store-label">
-            <span>Thương hiệu</span>
-            <select name="brandSlug" defaultValue={initial.brandSlug ?? ''} className={fieldClass} disabled={!facets}>
-              <option value="">Tất cả thương hiệu</option>
-              {facets?.brands.map(({ slug, name }) => <option key={slug} value={slug}>{name}</option>)}
-            </select>
-          </label>
-          {[
-            { label: 'Khoảng giá (₫)', names: ['minPrice', 'maxPrice'], aria: ['Giá từ', 'Giá đến'] },
-            { label: 'Công suất (W)', names: ['minPower', 'maxPower'], aria: ['Công suất từ', 'Công suất đến'] },
-          ].map(({ label, names, aria }) => (
-            <fieldset key={label} className="space-y-1.5">
-              <legend className="text-sm font-medium text-store-ink">{label}</legend>
-              <div className="grid grid-cols-2 gap-2">
-                {names.map((name, index) => (
-                  <input
-                    key={name}
-                    aria-label={aria[index]}
-                    type="number"
-                    name={name}
-                    min={0}
-                    step={1}
-                    defaultValue={initial[name] ?? ''}
-                    placeholder={index ? 'Đến' : 'Từ'}
-                    className={fieldClass}
-                  />
-                ))}
-              </div>
-            </fieldset>
-          ))}
-          <label className="store-label">
-            <span>Đánh giá</span>
-            <select name="minRating" defaultValue={initial.minRating ?? ''} className={fieldClass}>
-              <option value="">Tất cả</option>
-              <option value="3">Từ 3 sao</option>
-              <option value="4">Từ 4 sao</option>
-              <option value="5">5 sao</option>
-            </select>
-          </label>
-          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-store-ink">
-            <input
-              type="checkbox"
-              name="onSale"
-              value="true"
-              defaultChecked={initial.onSale === 'true'}
-              className="h-4 w-4 accent-store-primary"
-            />
-            <span>Đang giảm giá / Ưu đãi</span>
-          </label>
-          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-store-ink">
-            <input
-              type="checkbox"
-              name="hasInverter"
-              value="true"
-              defaultChecked={initial.hasInverter === 'true'}
-              className="h-4 w-4 accent-store-primary"
-            />
-            <span>Có công nghệ Inverter</span>
-          </label>
+        {/* 1. Quick toggles */}
+        <div className="space-y-2 p-4">
+          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-store-muted">Lọc nhanh</p>
+          <div className="flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => applyPatch({ onSale: initial.onSale === 'true' ? null : 'true' })}
+              className={`flex h-9 w-full items-center justify-between rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                initial.onSale === 'true'
+                  ? 'border-store-sale/30 bg-red-50 text-store-sale'
+                  : 'border-store-border bg-white text-store-ink hover:border-store-border-strong hover:bg-store-surface'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                Đang giảm giá / Flash Sale
+              </span>
+              {initial.onSale === 'true' && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => applyPatch({ hasInverter: initial.hasInverter === 'true' ? null : 'true' })}
+              className={`flex h-9 w-full items-center justify-between rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                initial.hasInverter === 'true'
+                  ? 'border-store-primary/35 bg-store-secondary text-store-primary'
+                  : 'border-store-border bg-white text-store-ink hover:border-store-border-strong hover:bg-store-surface'
+              }`}
+            >
+              <span>Công nghệ Inverter</span>
+              {initial.hasInverter === 'true' && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+            </button>
+          </div>
         </div>
 
-        {error && (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-store-error">
-            {error}
-          </p>
+        {/* 2. Price presets + custom range */}
+        <div className="space-y-3 p-4">
+          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-store-muted">Khoảng giá</p>
+          <div className="grid grid-cols-2 gap-1.5">
+            {pricePresets.map((preset) => {
+              const active = (initial.minPrice ?? '') === preset.min && (initial.maxPrice ?? '') === preset.max;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() =>
+                    applyPatch(
+                      active
+                        ? { minPrice: null, maxPrice: null }
+                        : { minPrice: preset.min || null, maxPrice: preset.max || null },
+                    )
+                  }
+                  className={`h-8 rounded-lg border px-2 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-store-ink bg-store-ink text-white'
+                      : 'border-store-border bg-white text-store-ink hover:border-store-border-strong hover:bg-store-surface'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <form onSubmit={submitRanges} key={JSON.stringify([initial.minPrice, initial.maxPrice, initial.minPower, initial.maxPower])} className="space-y-3 pt-1">
+            <div className="grid grid-cols-2 gap-1.5">
+              <input
+                aria-label="Giá từ"
+                type="number"
+                name="minPrice"
+                min={0}
+                step={50000}
+                defaultValue={initial.minPrice ?? ''}
+                placeholder="Từ (₫)"
+                className={inputClass}
+              />
+              <input
+                aria-label="Giá đến"
+                type="number"
+                name="maxPrice"
+                min={0}
+                step={50000}
+                defaultValue={initial.maxPrice ?? ''}
+                placeholder="Đến (₫)"
+                className={inputClass}
+              />
+            </div>
+
+            <div className="space-y-1.5 pt-1">
+              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-store-muted">Công suất (W)</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  aria-label="Công suất từ"
+                  type="number"
+                  name="minPower"
+                  min={0}
+                  step={50}
+                  defaultValue={initial.minPower ?? ''}
+                  placeholder="Từ (W)"
+                  className={inputClass}
+                />
+                <input
+                  aria-label="Công suất đến"
+                  type="number"
+                  name="maxPower"
+                  min={0}
+                  step={50}
+                  defaultValue={initial.maxPower ?? ''}
+                  placeholder="Đến (W)"
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            {error && (
+              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-xs text-store-error">
+                {error}
+              </p>
+            )}
+            <button
+              type="submit"
+              className="inline-flex h-8 w-full items-center justify-center rounded-lg bg-store-ink text-xs font-semibold text-white transition-colors hover:bg-store-primary"
+            >
+              Áp dụng khoảng lọc
+            </button>
+          </form>
+        </div>
+
+        {/* 3. Brands as crisp chips */}
+        {brands.length > 0 && (
+          <div className="space-y-2.5 p-4">
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-store-muted">Thương hiệu</p>
+            <div className="flex flex-wrap gap-1.5">
+              {visibleBrands.map(({ slug, name }) => {
+                const active = initial.brandSlug === slug;
+                return (
+                  <button
+                    key={slug}
+                    type="button"
+                    onClick={() => applyPatch({ brandSlug: active ? null : slug })}
+                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-store-ink bg-store-ink text-white'
+                        : 'border-store-border bg-white text-store-ink hover:border-store-border-strong hover:bg-store-surface'
+                    }`}
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+            {brands.length > 8 && (
+              <button
+                type="button"
+                onClick={() => setShowAllBrands((prev) => !prev)}
+                className="text-xs font-semibold text-store-primary hover:underline underline-offset-4"
+              >
+                {showAllBrands ? 'Thu gọn' : `Xem thêm (${brands.length - 8})`}
+              </button>
+            )}
+          </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <button className="store-button-primary flex-1" type="submit">Áp dụng</button>
-          {(active > 0 || initial.search) && (
-            <Link href="/products" className="store-button-secondary">Xóa bộ lọc</Link>
-          )}
+        {/* 4. Star Rating pills */}
+        <div className="space-y-2.5 p-4">
+          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-store-muted">Đánh giá</p>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { value: '', label: 'Tất cả' },
+              { value: '4', label: '4★ trở lên' },
+              { value: '5', label: '5★' },
+            ].map((item) => {
+              const active = (initial.minRating ?? '') === item.value;
+              return (
+                <button
+                  key={item.value || 'all'}
+                  type="button"
+                  onClick={() => applyPatch({ minRating: item.value || null })}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-store-ink bg-store-ink text-white'
+                      : 'border-store-border bg-white text-store-ink hover:border-store-border-strong hover:bg-store-surface'
+                  }`}
+                >
+                  {item.value && <Star className="h-3 w-3 fill-[#D49B55] text-[#D49B55]" aria-hidden="true" />}
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </form>
+
+        {/* 5. Category sub-tree */}
+        {topCategories.length > 0 && (
+          <div className="space-y-2 p-4">
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-store-muted">Danh mục chi tiết</p>
+            <div className="max-h-56 space-y-1 overflow-y-auto pr-1">
+              <button
+                type="button"
+                onClick={() => applyPatch({ categoryId: null })}
+                className={`block w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                  !initial.categoryId
+                    ? 'bg-store-secondary font-semibold text-store-primary'
+                    : 'text-store-muted hover:bg-store-surface hover:text-store-ink'
+                }`}
+              >
+                Tất cả danh mục
+              </button>
+              {topCategories.map((parent) => {
+                const activeParent = initial.categoryId === parent.id;
+                const kids = childrenByParent.get(parent.id) ?? [];
+                return (
+                  <div key={parent.id} className="space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => applyPatch({ categoryId: activeParent ? null : parent.id })}
+                      className={`block w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                        activeParent
+                          ? 'bg-store-secondary font-semibold text-store-primary'
+                          : 'text-store-ink hover:bg-store-surface'
+                      }`}
+                    >
+                      {parent.name}
+                    </button>
+                    {kids.map((child) => {
+                      const activeChild = initial.categoryId === child.id;
+                      return (
+                        <button
+                          key={child.id}
+                          type="button"
+                          onClick={() => applyPatch({ categoryId: activeChild ? null : child.id })}
+                          className={`block w-full rounded-lg py-1 pl-5 pr-2.5 text-left text-xs transition-colors ${
+                            activeChild
+                              ? 'bg-store-secondary font-semibold text-store-primary'
+                              : 'text-store-muted hover:bg-store-surface hover:text-store-ink'
+                          }`}
+                        >
+                          {child.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
     </aside>
   );
 }

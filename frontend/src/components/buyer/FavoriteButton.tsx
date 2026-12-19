@@ -8,7 +8,13 @@ import { ApiError } from '@/lib/api';
 import { getFavorites, setFavorite, subscribeToFavorites } from '@/lib/favorites';
 import { clearSession, getToken, SESSION_EVENT } from '@/lib/session';
 
-export default function FavoriteButton({ productId }: { productId: string }) {
+export default function FavoriteButton({
+  productId,
+  compact = false,
+}: {
+  productId: string;
+  compact?: boolean;
+}) {
   const router = useRouter();
   const [selected, setSelected] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -59,6 +65,27 @@ export default function FavoriteButton({ productId }: { productId: string }) {
   }
 
   const label = selected ? 'Bỏ yêu thích' : 'Lưu yêu thích';
+
+  if (compact) {
+    return (
+      <button
+        type="button"
+        title={label}
+        aria-label={label}
+        aria-pressed={selected}
+        onClick={toggle}
+        disabled={saving}
+        className={`grid h-8 w-8 shrink-0 place-items-center rounded-full border backdrop-blur-md transition-all duration-150 disabled:opacity-60 ${
+          selected
+            ? 'border-red-200 bg-red-50/95 text-red-600 shadow-sm'
+            : 'border-black/10 bg-white/90 text-store-ink/80 shadow-sm hover:scale-105 hover:bg-white hover:text-red-600'
+        }`}
+      >
+        <Heart className={`h-3.5 w-3.5 ${selected ? 'fill-current' : ''}`} aria-hidden="true" />
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"

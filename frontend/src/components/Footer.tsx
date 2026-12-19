@@ -37,7 +37,7 @@ const groups = [
 export default function Footer() {
   return (
     <footer className="mt-16 border-t border-store-border bg-white">
-      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6">
+      <div className="mx-auto max-w-[1400px] px-4 py-12 sm:px-6">
         <div className="grid grid-cols-2 gap-8 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
           <div className="col-span-2 lg:col-span-1">
             <Link href="/" className="inline-flex items-center gap-2.5 text-store-ink">

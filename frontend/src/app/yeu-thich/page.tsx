@@ -4,16 +4,18 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { buttonClass } from '@/components/AddressFields';
 import ProductCard, { type ProductCardProps } from '@/components/ProductCard';
+import OperatorPreviewNotice from '@/components/OperatorPreviewNotice';
 import { StoreSkeleton, StoreState } from '@/components/StoreState';
 import Breadcrumb from '@/components/ui/Breadcrumb';
 import { ApiError } from '@/lib/api';
 import { getFavorites, subscribeToFavorites } from '@/lib/favorites';
-import { getToken, SESSION_EVENT } from '@/lib/session';
+import { getStoredUser, getToken, isOperatorRole, SESSION_EVENT, type SessionUser } from '@/lib/session';
 
 export default function FavoritesPage() {
   const [products, setProducts] = useState<ProductCardProps['product'][]>([]);
   const [loading, setLoading] = useState(true);
   const [signedIn, setSignedIn] = useState(false);
+  const [operatorRole, setOperatorRole] = useState<SessionUser['role'] | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
 
@@ -21,6 +23,13 @@ export default function FavoritesPage() {
     let request = 0;
     function load() {
       const current = ++request;
+      const role = getStoredUser()?.role;
+      if (isOperatorRole(role)) {
+        setOperatorRole(role);
+        setLoading(false);
+        return;
+      }
+      setOperatorRole(null);
       setLoading(true);
       setError('');
       setSignedIn(Boolean(getToken()));
@@ -43,8 +52,18 @@ export default function FavoritesPage() {
     };
   }, [revision]);
 
+  if (operatorRole) {
+    return (
+      <OperatorPreviewNotice
+        role={operatorRole}
+        pageTitle="Sản phẩm yêu thích chỉ dành cho khách hàng"
+        description="Tài khoản nội bộ không lưu danh sách yêu thích mua sắm. Hãy chuyển sang tài khoản khách hàng nếu bạn muốn kiểm tra tính năng này."
+      />
+    );
+  }
+
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 md:py-12">
+    <div className="mx-auto max-w-[1400px] space-y-6 px-4 py-8 sm:px-6 md:py-12">
       <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: 'Sản phẩm yêu thích' }]} />
 
       <div className="border-b border-store-border pb-5">

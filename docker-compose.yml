@@ -73,11 +73,31 @@ services:
       MOMO_SECRET_KEY: ${MOMO_SECRET_KEY:-}
       MOMO_REDIRECT_URL: ${MOMO_REDIRECT_URL:-http://localhost:3000/checkout/success}
       MOMO_IPN_URL: ${MOMO_IPN_URL:-}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASS: ${MAIL_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      GHN_API_TOKEN: ${GHN_API_TOKEN:-}
+      GHN_SHOP_ID: ${GHN_SHOP_ID:-}
+      GHN_API_URL: ${GHN_API_URL:-https://dev-online-gateway.ghn.vn/shiip/public-api}
+      GHTK_API_TOKEN: ${GHTK_API_TOKEN:-}
+      GHTK_API_URL: ${GHTK_API_URL:-https://services.giaohangtietkiem.vn/services/shipment}
+      UPLOAD_DIR: /app/uploads
+      ORDER_PAYMENT_TIMEOUT_MINUTES: ${ORDER_PAYMENT_TIMEOUT_MINUTES:-30}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       ELASTICSEARCH_NODE: http://elasticsearch:9200
+    volumes:
+      - backend_uploads:/app/uploads
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:5000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     depends_on:
       postgres:
         condition: service_healthy
@@ -96,9 +116,11 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   postgres_data:
   redis_data:
   elasticsearch_data:
+  backend_uploads:

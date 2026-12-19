@@ -26,7 +26,7 @@ export default function ComparisonBar() {
       aria-label="Sản phẩm được chọn để so sánh"
       className="sticky bottom-0 z-30 border-t border-store-border-strong bg-white/95 px-4 shadow-[0_-4px_16px_rgba(24,37,32,0.06)] backdrop-blur-sm"
     >
-      <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-3 py-2.5 sm:px-2">
+      <div className="mx-auto flex min-h-16 max-w-[1400px] flex-wrap items-center justify-between gap-3 py-2.5 sm:px-2">
         <div className="flex items-center gap-3">
           <span className="grid h-9 w-9 place-items-center rounded-lg bg-store-secondary text-store-primary">
             <Scale className="h-4 w-4" aria-hidden="true" />

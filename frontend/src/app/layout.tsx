@@ -1,9 +1,7 @@
 import type { Metadata } from 'next';
 import { Be_Vietnam_Pro } from 'next/font/google';
 import './globals.css';
-import Navbar from '@/components/Navbar';
-import Footer from '@/components/Footer';
-import ComparisonBar from '@/components/comparison/ComparisonBar';
+import AppShell from '@/components/AppShell';
 import ToastViewport from '@/components/ui/ToastProvider';
 import { publicSiteUrl } from '@/lib/site-url';
 
@@ -24,6 +22,14 @@ export const metadata: Metadata = {
     description: 'Mua sắm thiết bị gia dụng chính hãng, đối chiếu thông số trực quan và tra cứu bảo hành điện tử.',
     type: 'website',
     locale: 'vi_VN',
+    images: [
+      {
+        url: '/images/products/decor-living-interior.jpg',
+        width: 1200,
+        height: 630,
+        alt: 'TechStore — Thiết Bị Gia Dụng & Điện Máy Chính Hãng',
+      },
+    ],
   },
 };
 
@@ -35,18 +41,7 @@ export default function RootLayout({
   return (
     <html lang="vi" className={beVietnamPro.variable}>
       <body className="flex min-h-screen flex-col bg-store-surface font-sans text-store-ink antialiased">
-        <a
-          href="#noi-dung"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:border focus:border-store-primary focus:bg-white focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-store-primary focus:shadow-md"
-        >
-          Đến nội dung chính
-        </a>
-        <Navbar />
-        <main id="noi-dung" className="min-h-[calc(100vh-14rem)] flex-1">
-          {children}
-        </main>
-        <ComparisonBar />
-        <Footer />
+        <AppShell>{children}</AppShell>
         <ToastViewport />
       </body>
     </html>

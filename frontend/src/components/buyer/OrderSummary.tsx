@@ -29,6 +29,35 @@ export default function OrderSummary({ order }: { order: BuyerOrder }) {
         ))}
       </ul>
 
+      <dl className="space-y-2 border-t border-store-border pt-3.5 text-sm">
+        <div className="flex justify-between text-store-muted">
+          <dt>Tiền hàng</dt>
+          <dd className="tabular-nums text-store-ink">{formatPrice(order.totalAmount)}</dd>
+        </div>
+        <div className="flex justify-between text-store-muted">
+          <dt>Phí giao hàng</dt>
+          <dd className={`tabular-nums ${order.shippingFee === 0 ? 'font-semibold text-store-success' : 'text-store-ink'}`}>
+            {order.shippingFee === 0 ? 'Miễn phí' : formatPrice(order.shippingFee)}
+          </dd>
+        </div>
+        {order.addonAmount > 0 && (
+          <div className="flex justify-between text-store-muted">
+            <dt>Dịch vụ đi kèm</dt>
+            <dd className="tabular-nums text-store-ink">{formatPrice(order.addonAmount)}</dd>
+          </div>
+        )}
+        {order.discountAmount > 0 && (
+          <div className="flex justify-between text-store-success">
+            <dt>Giảm giá</dt>
+            <dd className="font-semibold tabular-nums">−{formatPrice(order.discountAmount)}</dd>
+          </div>
+        )}
+        <div className="flex justify-between border-t border-store-border pt-2.5 text-base font-bold text-store-ink">
+          <dt>Tổng thanh toán</dt>
+          <dd className="tabular-nums">{formatPrice(order.finalAmount)}</dd>
+        </div>
+      </dl>
+
       {Boolean(order.statusEvents?.length) && (
         <section className="border-t border-store-border pt-4">
           <h3 className="text-sm font-semibold text-store-ink">Tiến độ xử lý</h3>

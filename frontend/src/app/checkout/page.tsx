@@ -3,15 +3,17 @@
 import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { CreditCard, MapPin, ShoppingBag, Tag } from 'lucide-react';
+import { CheckCircle2, CreditCard, MapPin, ShieldCheck, ShoppingBag, Tag, Truck } from 'lucide-react';
 import AddressFields, { buttonClass, EMPTY_ADDRESS, fieldClass } from '@/components/AddressFields';
+import OperatorPreviewNotice from '@/components/OperatorPreviewNotice';
 import { StoreSkeleton } from '@/components/StoreState';
 import Breadcrumb from '@/components/ui/Breadcrumb';
 import { ApiError, fetchApi } from '@/lib/api';
 import { clearCart, getCart, type CartItem } from '@/lib/cart-store';
 import { formatPrice } from '@/lib/formatters';
 import { PAYMENT_METHOD, type Address, type AddressFields as AddressInput, type BuyerOrder } from '@/lib/orders';
-import { fetchWithSession, getStoredUser } from '@/lib/session';
+import { fetchWithSession, getStoredUser, isOperatorRole, SESSION_EVENT, type SessionUser } from '@/lib/session';
+import { estimateRegionalShippingFee, FREE_SHIPPING_THRESHOLD } from '@/lib/vietnam-locations';
 
 type Payment = 'COD' | 'BANK_TRANSFER' | 'MOMO' | 'VNPAY';
 type Methods = { methods: { provider: Payment; available: boolean }[] };
@@ -46,6 +48,7 @@ export default function CheckoutPage() {
   const [addons, setAddons] = useState<Addon[]>([]);
   const [addonCodes, setAddonCodes] = useState<string[]>([]);
   const [voucher, setVoucher] = useState('');
+  const [shippingCarrier, setShippingCarrier] = useState<'GHN' | 'GHTK'>('GHN');
   const [paymentProvider, setPaymentProvider] = useState<Payment>('COD');
   const [notes, setNotes] = useState('');
   const [quote, setQuote] = useState<Quote>();
@@ -54,6 +57,7 @@ export default function CheckoutPage() {
   const [addressError, setAddressError] = useState('');
   const [addonError, setAddonError] = useState('');
   const [signedIn, setSignedIn] = useState(false);
+  const [operatorRole, setOperatorRole] = useState<SessionUser['role'] | null>(null);
   const [methods, setMethods] = useState<Set<Payment>>();
   const [methodsError, setMethodsError] = useState(false);
   const [methodsRevision, setMethodsRevision] = useState(0);
@@ -62,10 +66,16 @@ export default function CheckoutPage() {
     const sync = () => {
       setCart(getCart());
       setQuote(undefined);
+      const role = getStoredUser()?.role;
+      setOperatorRole(isOperatorRole(role) ? role : null);
     };
     sync();
+    window.addEventListener(SESSION_EVENT, sync);
     window.addEventListener('storage', sync);
-    return () => window.removeEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(SESSION_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
   }, []);
 
   const hasItems = Boolean(cart?.length);
@@ -74,16 +84,37 @@ export default function CheckoutPage() {
     const controller = new AbortController();
     const { signal } = controller;
     const user = getStoredUser();
-    if (user) {
+    if (user && !isOperatorRole(user.role)) {
       fetchWithSession<Address[]>('/auth/addresses', { signal }).then((addresses) => {
         if (signal.aborted) return;
         setSignedIn(true);
         setSavedAddresses(addresses);
-        setAddress((previous) => ({
-          ...previous,
-          recipientName: previous.recipientName || user.fullName,
-          phone: previous.phone || user.phone || '',
-        }));
+        const preferred = addresses.find((item) => item.isDefault) ?? addresses[0];
+        if (preferred) {
+          setSelectedAddress((current) => current || preferred.id);
+          setAddress((previous) =>
+            previous.detailAddress || previous.provinceName
+              ? previous
+              : {
+                  recipientName: preferred.recipientName,
+                  phone: preferred.phone,
+                  provinceName: preferred.provinceName,
+                  provinceId: preferred.provinceId ?? 0,
+                  districtName: preferred.districtName ?? '',
+                  districtId: preferred.districtId ?? 0,
+                  wardName: preferred.wardName,
+                  wardCode: preferred.wardCode ?? '',
+                  detailAddress: preferred.detailAddress,
+                  isDefault: preferred.isDefault,
+                },
+          );
+        } else {
+          setAddress((previous) => ({
+            ...previous,
+            recipientName: previous.recipientName || user.fullName,
+            phone: previous.phone || user.phone || '',
+          }));
+        }
       }).catch((err: unknown) => {
         if (!signal.aborted && !(err instanceof ApiError && err.status === 401)) {
           setAddressError('Không thể tải địa chỉ đã lưu. Bạn vẫn có thể nhập địa chỉ giao hàng.');
@@ -139,12 +170,16 @@ export default function CheckoutPage() {
       recipientPhone: address.phone,
       shippingAddress: {
         provinceName: address.provinceName,
+        provinceId: address.provinceId || undefined,
         districtName: address.districtName,
+        districtId: address.districtId || undefined,
         wardName: address.wardName,
+        wardCode: address.wardCode || undefined,
         detailAddress: address.detailAddress,
       },
       items: cart.map(({ id, productId, variantId, quantity }) => ({ productId: productId || id, variantId, quantity })),
       paymentProvider,
+      shippingCarrier,
       voucherCode: voucher.trim() || undefined,
       addonCodes,
       notes: notes.trim() || undefined,
@@ -171,6 +206,16 @@ export default function CheckoutPage() {
     }
   }
 
+  if (operatorRole) {
+    return (
+      <OperatorPreviewNotice
+        role={operatorRole}
+        pageTitle="Thanh toán chỉ dành cho khách hàng"
+        description="Tài khoản quản trị và nhân viên bị chặn đặt đơn để đảm bảo toàn vẹn dữ liệu kinh doanh. Đăng xuất để thử thanh toán bằng tài khoản khách hàng."
+      />
+    );
+  }
+
   if (cart === null) return <StoreSkeleton label="Đang tải giỏ hàng…" />;
   if (cart.length === 0) {
     return (
@@ -190,12 +235,50 @@ export default function CheckoutPage() {
   const displayItems =
     quote?.items.map((item) => ({ key: item.sku, name: item.productName, quantity: item.quantity, price: item.price }))
     ?? cart.map((item) => ({ key: item.id, name: item.name, quantity: item.quantity, price: item.price }));
+  const provisionalSubtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const provisionalUnits = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const provisionalShippingFee = estimateRegionalShippingFee(
+    address.provinceName,
+    address.provinceId,
+    provisionalUnits,
+    shippingCarrier,
+    provisionalSubtotal,
+  );
+  const provisionalAddons = addons
+    .filter((addon) => addonCodes.includes(addon.code))
+    .reduce((sum, addon) => sum + addon.price, 0);
+  const provisionalTotal = provisionalSubtotal + provisionalShippingFee + provisionalAddons;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-10">
-      <div className="space-y-2">
-        <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: 'Giỏ hàng', href: '/cart' }, { label: 'Thanh toán' }]} />
-        <h1 className="text-2xl font-bold tracking-tight text-store-ink sm:text-3xl">Thanh toán</h1>
+    <div className="mx-auto max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 sm:py-10">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: 'Giỏ hàng', href: '/cart' }, { label: 'Thanh toán' }]} />
+          <h1 className="text-2xl font-bold tracking-tight text-store-ink sm:text-3xl">Thanh toán</h1>
+        </div>
+        <ol className="flex flex-wrap items-center gap-2 text-xs font-semibold" aria-label="Các bước thanh toán">
+          <li
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 transition-colors ${
+              quote
+                ? 'border-store-primary/30 bg-store-secondary text-store-primary'
+                : 'border-store-primary bg-store-primary text-white'
+            }`}
+          >
+            {quote ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> : <span>1.</span>}
+            <span>Thông tin &amp; kiểm tra giá</span>
+          </li>
+          <li aria-hidden="true" className="text-store-muted">→</li>
+          <li
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 transition-colors ${
+              quote
+                ? 'border-store-primary bg-store-primary text-white'
+                : 'border-store-border bg-white text-store-muted'
+            }`}
+          >
+            <span>2.</span>
+            <span>Xác nhận đặt hàng</span>
+          </li>
+        </ol>
       </div>
 
       <form onSubmit={submit}>
@@ -229,6 +312,55 @@ export default function CheckoutPage() {
                 <span>Ghi chú giao hàng (không bắt buộc)</span>
                 <textarea rows={2} maxLength={500} className={fieldClass} value={notes} onChange={(event) => { setNotes(event.target.value); setQuote(undefined); }} placeholder="Ví dụ: Giao giờ hành chính, gọi trước khi đến…" />
               </label>
+            </section>
+
+            <section className={panel}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-base font-semibold text-store-ink">
+                  <Truck className="h-5 w-5 text-store-primary" aria-hidden="true" /> Đơn vị vận chuyển
+                </h2>
+                <span className="text-xs font-medium text-store-primary">
+                  {provisionalSubtotal >= FREE_SHIPPING_THRESHOLD
+                    ? 'Đơn từ 5.000.000 ₫ · Miễn phí vận chuyển'
+                    : `Miễn phí giao hàng cho đơn từ ${formatPrice(FREE_SHIPPING_THRESHOLD)}`}
+                </span>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {([
+                  { value: 'GHN' as const, label: 'Giao Hàng Nhanh (GHN)', detail: 'Giao nhanh nội thành & liên tỉnh, hỗ trợ kiểm tra mã vận đơn.' },
+                  { value: 'GHTK' as const, label: 'Giao Hàng Tiết Kiệm (GHTK)', detail: 'Tối ưu chi phí giao tiêu chuẩn cho đơn gia dụng.' },
+                ]).map((carrier) => {
+                  const checked = shippingCarrier === carrier.value;
+                  const fee = estimateRegionalShippingFee(address.provinceName, address.provinceId, provisionalUnits, carrier.value, provisionalSubtotal);
+                  return (
+                    <label
+                      key={carrier.value}
+                      className={`flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3.5 transition-colors duration-150 ${
+                        checked
+                          ? 'border-store-primary bg-store-secondary/65'
+                          : 'border-store-border bg-white hover:border-store-primary/40'
+                      }`}
+                    >
+                      <span className="flex items-start gap-2.5">
+                        <input
+                          type="radio"
+                          name="shippingCarrier"
+                          className="mt-1 accent-store-primary"
+                          checked={checked}
+                          onChange={() => { setShippingCarrier(carrier.value); setQuote(undefined); }}
+                        />
+                        <span>
+                          <span className="block text-sm font-semibold text-store-ink">{carrier.label}</span>
+                          <span className="block text-xs leading-5 text-store-muted">{carrier.detail}</span>
+                        </span>
+                      </span>
+                      <span className={`shrink-0 text-xs font-bold tabular-nums ${fee === 0 ? 'text-store-success' : 'text-store-primary'}`}>
+                        {fee === 0 ? 'Miễn phí' : formatPrice(fee)}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
             </section>
 
             <section className={panel}>
@@ -328,20 +460,37 @@ export default function CheckoutPage() {
                 value={voucher}
                 onChange={(event) => { setVoucher(event.target.value); setQuote(undefined); }}
               />
+              <span className="text-[11.5px] font-normal leading-relaxed text-store-muted">
+                Mã giảm giá không áp dụng đồng thời với sản phẩm đang Flash sale.
+              </span>
             </label>
 
             {quote ? (
-              <dl className="space-y-2 text-sm" aria-live="polite">
-                <div className="flex justify-between text-store-muted"><dt>Tiền hàng</dt><dd className="tabular-nums text-store-ink">{formatPrice(quote.totalAmount)}</dd></div>
-                <div className="flex justify-between text-store-muted"><dt>Phí giao hàng</dt><dd className="tabular-nums text-store-ink">{formatPrice(quote.shippingFee)}</dd></div>
-                {quote.addonAmount > 0 && <div className="flex justify-between text-store-muted"><dt>Dịch vụ đi kèm</dt><dd className="tabular-nums text-store-ink">{formatPrice(quote.addonAmount)}</dd></div>}
-                {quote.discountAmount > 0 && <div className="flex justify-between text-store-success"><dt>Giảm giá</dt><dd className="font-semibold tabular-nums">−{formatPrice(quote.discountAmount)}</dd></div>}
-                <div className="flex justify-between border-t border-store-border pt-3 text-base font-bold text-store-ink"><dt>Tổng thanh toán</dt><dd className="tabular-nums">{formatPrice(quote.finalAmount)}</dd></div>
-              </dl>
+              <div className="space-y-3" aria-live="polite">
+                <div className="flex items-center gap-2 rounded-lg border border-store-primary/25 bg-store-secondary/70 px-3 py-2 text-xs font-medium text-store-primary">
+                  <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Đã xác minh giá, tồn kho và ưu đãi. Sẵn sàng đặt hàng.</span>
+                </div>
+                <dl className="space-y-2 text-sm">
+                  <div className="flex justify-between text-store-muted"><dt>Tiền hàng</dt><dd className="tabular-nums text-store-ink">{formatPrice(quote.totalAmount)}</dd></div>
+                  <div className="flex justify-between text-store-muted"><dt>Phí giao hàng</dt><dd className={`tabular-nums ${quote.shippingFee === 0 ? 'font-semibold text-store-success' : 'text-store-ink'}`}>{quote.shippingFee === 0 ? 'Miễn phí' : formatPrice(quote.shippingFee)}</dd></div>
+                  {quote.addonAmount > 0 && <div className="flex justify-between text-store-muted"><dt>Dịch vụ đi kèm</dt><dd className="tabular-nums text-store-ink">{formatPrice(quote.addonAmount)}</dd></div>}
+                  {quote.discountAmount > 0 && <div className="flex justify-between text-store-success"><dt>Giảm giá{quote.voucherCode ? ` (${quote.voucherCode})` : ''}</dt><dd className="font-semibold tabular-nums">−{formatPrice(quote.discountAmount)}</dd></div>}
+                  <div className="flex justify-between border-t border-store-border pt-3 text-base font-bold text-store-ink"><dt>Tổng thanh toán</dt><dd className="tabular-nums">{formatPrice(quote.finalAmount)}</dd></div>
+                </dl>
+              </div>
             ) : (
-              <p className="rounded-lg bg-store-subtle px-3.5 py-2.5 text-xs leading-relaxed text-store-muted">
-                Bấm “Kiểm tra đơn hàng” để xác nhận giá, phí giao hàng và ưu đãi trước khi đặt.
-              </p>
+              <div className="space-y-3">
+                <dl className="space-y-2 text-sm">
+                  <div className="flex justify-between text-store-muted"><dt>Tiền hàng tạm tính</dt><dd className="tabular-nums text-store-ink">{formatPrice(provisionalSubtotal)}</dd></div>
+                  <div className="flex justify-between text-store-muted"><dt>Phí giao hàng dự kiến ({shippingCarrier})</dt><dd className={`tabular-nums ${provisionalShippingFee === 0 ? 'font-semibold text-store-success' : 'text-store-ink'}`}>{provisionalShippingFee === 0 ? 'Miễn phí' : formatPrice(provisionalShippingFee)}</dd></div>
+                  {provisionalAddons > 0 && <div className="flex justify-between text-store-muted"><dt>Dịch vụ đi kèm</dt><dd className="tabular-nums text-store-ink">{formatPrice(provisionalAddons)}</dd></div>}
+                  <div className="flex justify-between border-t border-store-border pt-3 text-base font-bold text-store-ink"><dt>Tạm tính</dt><dd className="tabular-nums">{formatPrice(provisionalTotal)}</dd></div>
+                </dl>
+                <p className="rounded-lg bg-store-subtle px-3.5 py-2.5 text-xs leading-relaxed text-store-muted">
+                  Bấm “Kiểm tra đơn hàng” để hệ thống xác nhận tồn kho, giá cuối cùng và áp dụng mã ưu đãi (nếu có).
+                </p>
+              </div>
             )}
 
             {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-store-error">{error}</p>}

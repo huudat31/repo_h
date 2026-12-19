@@ -53,7 +53,7 @@ export async function fetchApi<T>(endpoint: string, options: RequestInit = {}): 
       redirect: 'error',
     });
     if (!response.ok) {
-      const errorData = response.status < 500 ? (await response.json().catch(() => null)) ?? {} : {};
+      const errorData = response.status < 500 || response.status === 503 ? (await response.json().catch(() => null)) ?? {} : {};
       const message = Array.isArray(errorData.message)
         ? errorData.message.filter((item: unknown) => typeof item === 'string').join('. ')
         : typeof errorData.message === 'string' ? errorData.message : '';

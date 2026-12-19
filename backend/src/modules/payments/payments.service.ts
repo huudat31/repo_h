@@ -8,6 +8,33 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MomoService } from './momo.service';
 import { VnpayService } from './vnpay.service';
 
+const BANK_CODES: [RegExp, string][] = [
+  [/vietcombank|\bvcb\b/i, 'VCB'],
+  [/techcombank|\btcb\b/i, 'TCB'],
+  [/vietinbank|\bicb\b/i, 'ICB'],
+  [/\bbidv\b/i, 'BIDV'],
+  [/\bmb\b|mbbank|quân đội/i, 'MB'],
+  [/\bacb\b/i, 'ACB'],
+  [/vpbank|\bvpb\b/i, 'VPB'],
+  [/tpbank|\btpb\b/i, 'TPB'],
+  [/sacombank|\bstb\b/i, 'STB'],
+  [/agribank|\bvba\b/i, 'VBA'],
+  [/vib\b/i, 'VIB'],
+  [/hdbank|\bhdb\b/i, 'HDB'],
+  [/ocb\b/i, 'OCB'],
+  [/msb\b/i, 'MSB'],
+  [/shb\b/i, 'SHB'],
+];
+
+function resolveBankCode(bankName: string, explicitCode?: string): string {
+  const clean = explicitCode?.trim().toUpperCase();
+  if (clean && /^[A-Z0-9]{2,12}$/.test(clean)) return clean;
+  for (const [pattern, code] of BANK_CODES) {
+    if (pattern.test(bankName)) return code;
+  }
+  return 'VCB';
+}
+
 @Injectable()
 export class PaymentsService {
   constructor(
@@ -21,7 +48,11 @@ export class PaymentsService {
     const bankName = this.config.get<string>('BANK_TRANSFER_BANK_NAME')?.trim();
     const accountNumber = this.config.get<string>('BANK_TRANSFER_ACCOUNT_NUMBER')?.trim();
     const accountName = this.config.get<string>('BANK_TRANSFER_ACCOUNT_NAME')?.trim();
-    return bankName && accountNumber && accountName ? { bankName, accountNumber, accountName } : null;
+    const bankCode = bankName ? resolveBankCode(bankName, this.config.get<string>('BANK_TRANSFER_BANK_CODE')) : '';
+    const paymentTimeoutMinutes = Math.max(5, Number(this.config.get<string>('ORDER_PAYMENT_TIMEOUT_MINUTES')) || 30);
+    return bankName && accountNumber && accountName
+      ? { bankName, bankCode, accountNumber, accountName, paymentTimeoutMinutes }
+      : null;
   }
 
   methods() {
@@ -124,8 +155,25 @@ export class PaymentsService {
           if (prior) return prior.orderId === orderId ? 'recorded' : 'amount';
           if (order.paymentStatus === PaymentStatus.SUCCESS || order.paymentStatus === PaymentStatus.REFUNDED) return 'recorded';
           await tx.paymentTransaction.create({ data: { orderId, provider, transactionNo, amount, status, responseCode } });
-          // A late confirmed capture is visible for manual reconciliation without reopening the order.
-          await tx.order.update({ where: { id: orderId }, data: { paymentStatus: status } });
+          // Auto-confirm pending online orders once gateway capture succeeds; late captures stay visible for reconciliation.
+          const shouldAutoConfirm = status === PaymentStatus.SUCCESS && order.status === OrderStatus.PENDING;
+          await tx.order.update({
+            where: { id: orderId },
+            data: {
+              paymentStatus: status,
+              ...(shouldAutoConfirm
+                ? {
+                    status: OrderStatus.CONFIRMED,
+                    statusEvents: {
+                      create: {
+                        status: OrderStatus.CONFIRMED,
+                        note: `Đã xác nhận thanh toán ${provider} · Mã GD: ${transactionNo}`,
+                      },
+                    },
+                  }
+                : {}),
+            },
+          });
           return 'updated';
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
       } catch (error) {

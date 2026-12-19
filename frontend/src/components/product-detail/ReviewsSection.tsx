@@ -8,7 +8,7 @@ import StatusBadge from '@/components/ui/StatusBadge';
 import { showToast } from '@/components/ui/ToastProvider';
 import { ApiError } from '@/lib/api';
 import { formatDate } from '@/lib/formatters';
-import { fetchWithSession, getStoredUser, SESSION_EVENT } from '@/lib/session';
+import { fetchWithSession, getStoredUser, isOperatorRole, operatorHomeFor, SESSION_EVENT, type SessionUser } from '@/lib/session';
 
 export type ReviewItem = {
   id: string;
@@ -29,18 +29,27 @@ export default function ReviewsSection({ productId, productSlug, reviews }: {
 }) {
   const [list, setList] = useState(reviews);
   const [onlyPhotos, setOnlyPhotos] = useState(false);
-  const [canReview, setCanReview] = useState(false);
+  const [userRole, setUserRole] = useState<SessionUser['role'] | null>(null);
+  const [rating, setRating] = useState(5);
+  const [hoveredStar, setHoveredStar] = useState(0);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     function sync() {
-      setCanReview(getStoredUser()?.role === 'CUSTOMER');
+      setUserRole(getStoredUser()?.role ?? null);
     }
     sync();
     window.addEventListener(SESSION_EVENT, sync);
-    return () => window.removeEventListener(SESSION_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(SESSION_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
   }, []);
+
+  const canReview = userRole === 'CUSTOMER';
+  const operatorHome = operatorHomeFor(userRole);
 
   const visible = onlyPhotos ? list.filter((item) => item.images?.length) : list;
   const avg = list.length ? (list.reduce((sum, item) => sum + item.rating, 0) / list.length).toFixed(1) : undefined;
@@ -54,10 +63,11 @@ export default function ReviewsSection({ productId, productSlug, reviews }: {
     try {
       const review = await fetchWithSession<ReviewItem>('/reviews', {
         method: 'POST',
-        body: JSON.stringify({ productId, rating: Number(fields.get('rating')), comment: String(fields.get('comment')).trim() }),
+        body: JSON.stringify({ productId, rating, comment: String(fields.get('comment')).trim() }),
       });
-      setList((previous) => [review, ...previous]);
+      setList((previous) => [review, ...previous.filter((item) => item.id !== review.id)]);
       setOnlyPhotos(false);
+      setRating(5);
       form.reset();
       showToast('Đã đăng đánh giá sản phẩm.', 'success');
     } catch (err) {
@@ -122,12 +132,41 @@ export default function ReviewsSection({ productId, productSlug, reviews }: {
       {canReview ? (
         <form onSubmit={submit} className="max-w-xl space-y-4 rounded-xl border border-store-border bg-store-surface p-5">
           <h3 className="text-base font-semibold text-store-ink">Viết đánh giá sau khi nhận hàng</h3>
-          <label className="store-label">
-            <span>Mức đánh giá</span>
-            <select name="rating" defaultValue="5" className={`${fieldClass} max-w-44`}>
-              {[5, 4, 3, 2, 1].map((rating) => <option value={rating} key={rating}>{rating} sao</option>)}
-            </select>
-          </label>
+          <div className="space-y-1.5">
+            <span className="text-sm font-medium text-store-ink">Mức đánh giá</span>
+            <div
+              className="flex items-center gap-1"
+              role="radiogroup"
+              aria-label="Chọn số sao đánh giá"
+              onMouseLeave={() => setHoveredStar(0)}
+            >
+              {[1, 2, 3, 4, 5].map((star) => {
+                const filled = star <= (hoveredStar || rating);
+                return (
+                  <button
+                    key={star}
+                    type="button"
+                    role="radio"
+                    aria-checked={rating === star}
+                    aria-label={`${star} sao`}
+                    onMouseEnter={() => setHoveredStar(star)}
+                    onClick={() => setRating(star)}
+                    className="rounded-md p-1 transition-transform hover:scale-110"
+                  >
+                    <Star
+                      className={`h-6 w-6 ${
+                        filled ? 'fill-[#D49B55] text-[#D49B55]' : 'fill-transparent text-store-border-strong'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
+              <span className="ml-2 text-sm font-semibold tabular-nums text-store-ink">
+                {hoveredStar || rating}/5 sao
+              </span>
+            </div>
+          </div>
           <label className="store-label">
             <span>Nhận xét</span>
             <textarea name="comment" className={fieldClass} required minLength={4} maxLength={1000} rows={3} placeholder="Chia sẻ trải nghiệm thực tế sau khi sử dụng sản phẩm…" />
@@ -135,6 +174,14 @@ export default function ReviewsSection({ productId, productSlug, reviews }: {
           {error && <p role="alert" className="text-sm text-store-error">{error}</p>}
           <button className={buttonClass} disabled={saving}>{saving ? 'Đang gửi…' : 'Gửi đánh giá'}</button>
         </form>
+      ) : isOperatorRole(userRole) && operatorHome ? (
+        <p className="text-sm text-store-muted">
+          Tài khoản nội bộ không gửi đánh giá mua hàng. Bạn có thể phản hồi hoặc kiểm duyệt đánh giá tại{' '}
+          <Link href={operatorHome} className="store-link">
+            {userRole === 'ADMIN' ? 'Trang quản trị' : 'Trang vận hành'}
+          </Link>
+          .
+        </p>
       ) : (
         <p className="text-sm text-store-muted">
           <Link href={`/tai-khoan?next=${encodeURIComponent(`/products/${productSlug}`)}`} className="store-link">

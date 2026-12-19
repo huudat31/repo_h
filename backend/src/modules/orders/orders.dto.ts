@@ -162,6 +162,14 @@ export class RequestOrderDecisionDto {
   reason: string;
 }
 
+export class GuestCancelOrderDto extends RequestOrderDecisionDto {
+
+  @Transform(trim)
+  @IsString()
+  @Matches(/^\+?[0-9][0-9 .()-]{7,20}$/)
+  phone: string;
+}
+
 export class ReturnDecisionDto {
 
   @IsIn([ReturnStatus.APPROVED, ReturnStatus.REJECTED])

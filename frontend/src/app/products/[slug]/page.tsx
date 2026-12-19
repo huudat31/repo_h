@@ -7,7 +7,12 @@ import ReviewsSection, { type ReviewItem } from '@/components/product-detail/Rev
 import { StoreState } from '@/components/StoreState';
 import Breadcrumb from '@/components/ui/Breadcrumb';
 import { ApiError, fetchApi } from '@/lib/api';
+import { publicSiteUrl } from '@/lib/site-url';
 import DetailActions, { type DetailProduct } from './DetailActions';
+
+function safeJsonLd(value: unknown) {
+  return JSON.stringify(value).replace(/</g, '\\u003c');
+}
 
 type Product = DetailProduct & {
   media360Urls?: string[];
@@ -26,6 +31,7 @@ export async function generateMetadata({ params }: { params: { slug: string } })
     return {
       title: product.name,
       description: product.shortDescription || product.description || undefined,
+      alternates: { canonical: `/products/${encodeURIComponent(product.slug)}` },
       openGraph: { title: product.name, images: product.images?.[0] ? [{ url: product.images[0] }] : [] },
     };
   } catch (error) {
@@ -58,8 +64,56 @@ export default async function ProductDetailPage({ params }: { params: { slug: st
     { label: product.name },
   ];
 
+  const siteUrl = publicSiteUrl();
+  const reviews = product.reviews ?? [];
+  const effectivePrice = product.flashPrice ?? product.price;
+  const totalStock = product.variants?.length
+    ? product.variants.reduce((sum, v) => sum + v.stock, 0)
+    : product.stock;
+  const absoluteUrl = (pathOrUrl: string) => {
+    if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+    return siteUrl ? new URL(pathOrUrl, siteUrl).href : pathOrUrl;
+  };
+  const productLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.name,
+    sku: product.sku,
+    description: product.shortDescription || product.description || undefined,
+    image: (product.images ?? []).map(absoluteUrl),
+    ...(product.brand?.name ? { brand: { '@type': 'Brand', name: product.brand.name } } : {}),
+    offers: {
+      '@type': 'Offer',
+      priceCurrency: 'VND',
+      price: Math.round(effectivePrice),
+      availability: totalStock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+      ...(siteUrl ? { url: new URL(`/products/${encodeURIComponent(product.slug)}`, siteUrl).href } : {}),
+    },
+    ...(reviews.length
+      ? {
+          aggregateRating: {
+            '@type': 'AggregateRating',
+            ratingValue: Number((reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)),
+            reviewCount: reviews.length,
+          },
+        }
+      : {}),
+  };
+  const breadcrumbLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: breadcrumbItems.map((item, idx) => ({
+      '@type': 'ListItem',
+      position: idx + 1,
+      name: item.label,
+      ...(item.href && siteUrl ? { item: new URL(item.href, siteUrl).href } : {}),
+    })),
+  };
+
   return (
-    <div className="mx-auto max-w-7xl space-y-10 px-4 py-6 sm:px-6 md:py-10">
+    <div className="mx-auto max-w-[1400px] space-y-10 px-4 py-6 sm:px-6 md:py-10">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(productLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(breadcrumbLd) }} />
       <Breadcrumb items={breadcrumbItems} />
 
       <div className="grid items-start gap-8 lg:grid-cols-[1.05fr_1fr] lg:gap-12">

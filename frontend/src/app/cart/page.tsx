@@ -4,12 +4,14 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import { StoreSkeleton } from '@/components/StoreState';
+import OperatorPreviewNotice from '@/components/OperatorPreviewNotice';
 import Breadcrumb from '@/components/ui/Breadcrumb';
 import { showToast } from '@/components/ui/ToastProvider';
 import type { DetailProduct } from '@/app/products/[slug]/DetailActions';
 import { ApiError, fetchApi } from '@/lib/api';
 import { getCart, MAX_CART_QUANTITY, removeFromCart, updateQuantity, type CartItem } from '@/lib/cart-store';
 import { formatPrice } from '@/lib/formatters';
+import { getStoredUser, isOperatorRole, SESSION_EVENT, type SessionUser } from '@/lib/session';
 
 type CatalogItem = { product: DetailProduct } | { unavailable: true } | { retry: true };
 
@@ -35,15 +37,22 @@ export default function CartPage() {
   const [cart, setCart] = useState<CartItem[] | null>(null);
   const [catalog, setCatalog] = useState<{ key: string; records: Record<string, CatalogItem> }>();
   const [revision, setRevision] = useState(0);
+  const [operatorRole, setOperatorRole] = useState<SessionUser['role'] | null>(null);
   const listingKey = JSON.stringify(Array.from(new Set((cart ?? []).map(({ slug }) => slug))).sort());
 
   useEffect(() => {
-    const sync = () => setCart(getCart());
+    const sync = () => {
+      setCart(getCart());
+      const role = getStoredUser()?.role;
+      setOperatorRole(isOperatorRole(role) ? role : null);
+    };
     sync();
     window.addEventListener('cart_updated', sync);
+    window.addEventListener(SESSION_EVENT, sync);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener('cart_updated', sync);
+      window.removeEventListener(SESSION_EVENT, sync);
       window.removeEventListener('storage', sync);
     };
   }, []);
@@ -63,6 +72,16 @@ export default function CartPage() {
     });
     return () => controller.abort();
   }, [listingKey, revision]);
+
+  if (operatorRole) {
+    return (
+      <OperatorPreviewNotice
+        role={operatorRole}
+        pageTitle="Giỏ hàng chỉ dành cho khách hàng"
+        description="Tài khoản quản trị và nhân viên chỉ xem trước danh mục sản phẩm, không sử dụng giỏ hàng hay đặt đơn. Đăng xuất hoặc mở tab ẩn danh để trải nghiệm luồng mua hàng."
+      />
+    );
+  }
 
   if (!cart) return <StoreSkeleton label="Đang tải giỏ hàng…" />;
 
@@ -92,7 +111,7 @@ export default function CartPage() {
   const units = lines.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 sm:py-10">
       <div className="space-y-2">
         <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: 'Giỏ hàng' }]} />
         <h1 className="text-2xl font-bold tracking-tight text-store-ink sm:text-3xl">Giỏ hàng</h1>
@@ -116,8 +135,8 @@ export default function CartPage() {
             <li key={item.id} className="store-panel flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
               <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-4">
                 {item.image && (
-                  <div className="grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-lg bg-store-subtle p-1.5">
-                    <img src={item.image} alt="" loading="lazy" className="h-full w-full object-contain mix-blend-multiply" />
+                  <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-store-border/80 bg-[#f3f4f1]">
+                    <img src={item.image} alt="" loading="lazy" className="h-full w-full object-cover" />
                   </div>
                 )}
                 <div className="min-w-0 space-y-1">
@@ -191,6 +210,10 @@ export default function CartPage() {
             <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-store-error">
               Điều chỉnh số lượng hoặc bỏ mục không còn hàng để tiếp tục.
             </p>
+          ) : waiting ? (
+            <button type="button" disabled className="store-button-primary w-full cursor-not-allowed opacity-65">
+              Đang kiểm tra tồn kho…
+            </button>
           ) : (
             <Link href="/checkout" className="store-button-primary w-full">
               Tiếp tục thanh toán <ArrowRight className="h-4 w-4" aria-hidden="true" />

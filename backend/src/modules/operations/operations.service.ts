@@ -4,12 +4,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { OrderStatus, Prisma, Role } from '@prisma/client';
+import { OrderStatus, PaymentStatus, Prisma, ReturnStatus, Role } from '@prisma/client';
 import { hash } from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SearchService } from '../search/search.service';
+import { extractLocalUploadFilename, removeLocalUploadFiles } from './uploads.controller';
 import {
+  AuditLogsQuery,
+  BrandCreate,
+  BrandUpdate,
   CategoryCreate,
   CategoryUpdate,
   FlashSaleCreate,
@@ -19,9 +23,13 @@ import {
   OrdersQuery,
   ProductCreate,
   ProductUpdate,
+  ServiceAddonCreate,
+  ServiceAddonUpdate,
   UserCreate,
   UsersQuery,
   UserUpdate,
+  VariantCreate,
+  VariantUpdate,
   VoucherCreate,
   VoucherUpdate,
 } from './operations.dto';
@@ -205,26 +213,115 @@ export class OperationsService {
     return result;
   }
 
-  async updateProduct(id: string, data: ProductUpdate) {
-    const result = await this.write(() => this.prisma.product.update({
-      where: { id },
-      data: {
-        name: data.name ?? undefined,
-        description: data.description,
-        price: data.price ?? undefined,
-        images: data.images ?? undefined,
-        model3dUrl: data.model3dUrl,
-        lowStockThreshold: data.lowStockThreshold ?? undefined,
-        powerWatts: data.powerWatts,
-        isPublished: data.isPublished ?? undefined,
+  async catalogOptions() {
+    return this.prisma.product.findMany({
+      orderBy: [{ name: 'asc' }, { sku: 'asc' }],
+      select: {
+        id: true,
+        name: true,
+        sku: true,
+        price: true,
+        variants: {
+          orderBy: [{ price: 'asc' }, { sku: 'asc' }],
+          select: { id: true, name: true, sku: true, price: true },
+        },
       },
-      include: { category: true },
-    }));
+    });
+  }
+
+  async updateProduct(id: string, data: ProductUpdate) {
+    const { previousSlug, removedImages, updated } = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const current = await tx.product.findUnique({
+        where: { id },
+        select: { id: true, slug: true, sku: true, images: true },
+      });
+      if (!current) {
+        throw new NotFoundException('Không tìm thấy sản phẩm.');
+      }
+      if (data.categoryId) {
+        const category = await tx.category.findUnique({ where: { id: data.categoryId }, select: { id: true } });
+        if (!category) throw new BadRequestException('Danh mục không tồn tại.');
+      }
+      if (data.brandId) {
+        const brand = await tx.brand.findUnique({ where: { id: data.brandId }, select: { id: true } });
+        if (!brand) throw new BadRequestException('Thương hiệu không tồn tại.');
+      }
+      if (data.sku && data.sku.toUpperCase() !== current.sku.toUpperCase()) {
+        const [dupProduct, dupVariant] = await Promise.all([
+          tx.product.findFirst({ where: { id: { not: id }, sku: { equals: data.sku, mode: 'insensitive' } }, select: { id: true } }),
+          tx.productVariant.findFirst({ where: { sku: { equals: data.sku, mode: 'insensitive' } }, select: { id: true } }),
+        ]);
+        if (dupProduct || dupVariant) throw new ConflictException('Một SKU đã được sử dụng.');
+      }
+      const next = await tx.product.update({
+        where: { id },
+        data: {
+          name: data.name ?? undefined,
+          slug: data.slug ?? undefined,
+          sku: data.sku ?? undefined,
+          categoryId: data.categoryId ?? undefined,
+          brandId: data.brandId === undefined ? undefined : data.brandId,
+          shortDescription: data.shortDescription === undefined ? undefined : data.shortDescription,
+          description: data.description,
+          price: data.price ?? undefined,
+          originalPrice: data.originalPrice === undefined ? undefined : data.originalPrice,
+          images: data.images ?? undefined,
+          model3dUrl: data.model3dUrl === undefined ? undefined : data.model3dUrl,
+          lowStockThreshold: data.lowStockThreshold ?? undefined,
+          powerWatts: data.powerWatts === undefined ? undefined : data.powerWatts,
+          warrantyMonths: data.warrantyMonths ?? undefined,
+          isPublished: data.isPublished ?? undefined,
+        },
+        include: { category: true, brand: true, variants: { orderBy: { sku: 'asc' } } },
+      });
+      const nextSet = new Set(next.images ?? []);
+      const removed = data.images ? (current.images ?? []).filter((url) => !nextSet.has(url)) : [];
+      return { previousSlug: current.slug, removedImages: removed, updated: next };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+
     await Promise.all([
-      result.isPublished ? this.search.indexProduct(result) : this.search.removeProduct(result.id),
-      this.clearCatalogCache(result.slug),
+      updated.isPublished ? this.search.indexProduct(updated) : this.search.removeProduct(updated.id),
+      this.clearCatalogCache(previousSlug),
+      updated.slug !== previousSlug ? this.clearCatalogCache(updated.slug) : undefined,
+      removedImages.length ? this.cleanupUnusedUploads(removedImages) : undefined,
     ]);
-    return result;
+    return updated;
+  }
+
+  async deleteProduct(id: string) {
+    const result = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const product = await tx.product.findUnique({
+        where: { id },
+        select: { id: true, name: true, sku: true, slug: true, images: true, variants: { select: { id: true } } },
+      });
+      if (!product) {
+        throw new NotFoundException('Không tìm thấy sản phẩm.');
+      }
+      const variantIds = product.variants.map((v) => v.id);
+      const [orderItemCount, warrantyCount] = await Promise.all([
+        tx.orderItem.count({
+          where: variantIds.length ? { OR: [{ productId: id }, { variantId: { in: variantIds } }] } : { productId: id },
+        }),
+        tx.warrantyRecord.count({ where: { productId: id } }),
+      ]);
+      if (orderItemCount > 0 || warrantyCount > 0) {
+        throw new ConflictException(
+          'Sản phẩm đã phát sinh đơn hàng hoặc phiếu bảo hành nên không thể xóa. Hãy chuyển sang trạng thái Ẩn để bảo toàn dữ liệu.',
+        );
+      }
+      await tx.flashSale.deleteMany({ where: { productId: id } });
+      await tx.stockMovement.deleteMany({ where: { productId: id } });
+      await tx.product.delete({ where: { id } });
+      return product;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+
+    await Promise.all([
+      this.search.removeProduct(id),
+      this.clearCatalogCache(result.slug),
+      result.images?.length ? this.cleanupUnusedUploads(result.images) : undefined,
+    ]);
+    const label = result.name ? `${result.name}${result.sku ? ` (${result.sku})` : ''}` : undefined;
+    return label ? { deleted: true, id, label } : { deleted: true, id };
   }
 
   async createProduct(data: ProductCreate, actorId: string) {
@@ -253,10 +350,12 @@ export class OperationsService {
           sku: data.sku,
           categoryId: data.categoryId,
           brandId: data.brandId ?? undefined,
+          shortDescription: data.shortDescription ?? undefined,
           description: data.description,
           images: data.images ?? [],
           model3dUrl: data.model3dUrl,
           price: data.price,
+          originalPrice: data.originalPrice ?? undefined,
           stock: data.stock ?? 0,
           powerWatts: data.powerWatts,
           lowStockThreshold: data.lowStockThreshold ?? undefined,
@@ -294,10 +393,99 @@ export class OperationsService {
     });
   }
 
+  async createVariant(productId: string, data: VariantCreate, actorId: string) {
+    const { variant, slug } = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const product = await tx.product.findUnique({ where: { id: productId }, select: { id: true, slug: true } });
+      if (!product) throw new NotFoundException('Không tìm thấy sản phẩm.');
+      const [dupProduct, dupVariant] = await Promise.all([
+        tx.product.findFirst({ where: { sku: { equals: data.sku, mode: 'insensitive' } }, select: { id: true } }),
+        tx.productVariant.findFirst({ where: { sku: { equals: data.sku, mode: 'insensitive' } }, select: { id: true } }),
+      ]);
+      if (dupProduct || dupVariant) throw new ConflictException('Một SKU đã được sử dụng.');
+
+      const created = await tx.productVariant.create({
+        data: {
+          productId,
+          name: data.name,
+          sku: data.sku,
+          price: data.price,
+          stock: data.stock ?? 0,
+        },
+      });
+      if (created.stock > 0) {
+        await tx.stockMovement.create({
+          data: {
+            productId,
+            variantId: created.id,
+            quantity: created.stock,
+            kind: 'RECEIPT',
+            reason: 'Tồn đầu kỳ khi thêm biến thể',
+            actorId,
+          },
+        });
+      }
+      return { variant: created, slug: product.slug };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+    await this.clearCatalogCache(slug);
+    return variant;
+  }
+
+  async updateVariant(productId: string, variantId: string, data: VariantUpdate) {
+    const { variant, slug } = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const current = await tx.productVariant.findFirst({
+        where: { id: variantId, productId },
+        include: { product: { select: { slug: true } } },
+      });
+      if (!current) throw new NotFoundException('Biến thể không thuộc sản phẩm này.');
+      if (data.sku && data.sku.toUpperCase() !== current.sku.toUpperCase()) {
+        const [dupProduct, dupVariant] = await Promise.all([
+          tx.product.findFirst({ where: { sku: { equals: data.sku, mode: 'insensitive' } }, select: { id: true } }),
+          tx.productVariant.findFirst({
+            where: { id: { not: variantId }, sku: { equals: data.sku, mode: 'insensitive' } },
+            select: { id: true },
+          }),
+        ]);
+        if (dupProduct || dupVariant) throw new ConflictException('Một SKU đã được sử dụng.');
+      }
+      const updated = await tx.productVariant.update({
+        where: { id: variantId },
+        data: {
+          name: data.name ?? undefined,
+          sku: data.sku ?? undefined,
+          price: data.price ?? undefined,
+        },
+      });
+      return { variant: updated, slug: current.product.slug };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+    await this.clearCatalogCache(slug);
+    return variant;
+  }
+
   async updateVariantPrice(productId: string, variantId: string, price: number) {
-    const updated = await this.prisma.productVariant.updateMany({ where: { id: variantId, productId }, data: { price } });
-    if (!updated.count) throw new NotFoundException('Biến thể không thuộc sản phẩm này.');
+    await this.updateVariant(productId, variantId, { price });
     return { saved: true };
+  }
+
+  async deleteVariant(productId: string, variantId: string) {
+    const { slug, label } = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const current = await tx.productVariant.findFirst({
+        where: { id: variantId, productId },
+        include: { product: { select: { name: true, slug: true } } },
+      });
+      if (!current) throw new NotFoundException('Biến thể không thuộc sản phẩm này.');
+      const orderItemCount = await tx.orderItem.count({ where: { variantId } });
+      if (orderItemCount > 0) {
+        throw new ConflictException('Biến thể đã phát sinh đơn hàng nên không thể xóa.');
+      }
+      await tx.stockMovement.deleteMany({ where: { productId, variantId } });
+      await tx.productVariant.delete({ where: { id: variantId } });
+      const variantLabel = current.name
+        ? `${current.name}${current.sku ? ` (${current.sku})` : ''}${current.product?.name ? ` · ${current.product.name}` : ''}`
+        : undefined;
+      return { slug: current.product.slug, label: variantLabel };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+    await this.clearCatalogCache(slug);
+    return label ? { deleted: true, id: variantId, label } : { deleted: true, id: variantId };
   }
 
   async users(query: UsersQuery) {
@@ -322,7 +510,12 @@ export class OperationsService {
     const stats = userIds.length
       ? await this.prisma.order.groupBy({
           by: ['userId'],
-          where: { userId: { in: userIds }, status: { not: OrderStatus.CANCELLED } },
+          where: {
+            userId: { in: userIds },
+            status: { not: OrderStatus.CANCELLED },
+            paymentStatus: { not: PaymentStatus.REFUNDED },
+            NOT: { returnRequest: { is: { status: ReturnStatus.APPROVED } } },
+          },
           _count: { _all: true },
           _sum: { finalAmount: true },
         })
@@ -373,7 +566,12 @@ export class OperationsService {
     }));
   }
 
-  async updateUser(id: string, data: UserUpdate) {
+  async updateUser(id: string, data: UserUpdate, actorId?: string) {
+    if (data.password && Buffer.byteLength(data.password, 'utf8') > 72) {
+      throw new BadRequestException('Mật khẩu vượt quá độ dài được hỗ trợ.');
+    }
+    const hashedPassword = data.password ? await hash(data.password, 12) : undefined;
+
     return this.write(() => this.prisma.$transaction(async (tx) => {
       const target = await tx.user.findUnique({ where: { id }, select: publicUser });
       if (!target) {
@@ -382,25 +580,92 @@ export class OperationsService {
       if (target.role === Role.ADMIN) {
         throw new BadRequestException('Màn hình này chỉ quản lý tài khoản khách hàng và nhân viên.');
       }
+      if (actorId && id === actorId) {
+        throw new BadRequestException('Không thể tự thay đổi quyền tài khoản đang đăng nhập.');
+      }
+      if (data.email && data.email.toLowerCase() !== target.email.toLowerCase()) {
+        const dup = await tx.user.findFirst({
+          where: { id: { not: id }, email: { equals: data.email, mode: 'insensitive' } },
+          select: { id: true },
+        });
+        if (dup) throw new ConflictException('Email này đã được sử dụng.');
+      }
       const role = data.role ?? target.role;
       const isActive = data.isActive ?? target.isActive;
-      if (role === target.role && isActive === target.isActive) {
+      const fullName = data.fullName ?? target.fullName;
+      const email = data.email ?? target.email;
+      const phone = data.phone === undefined ? target.phone : data.phone;
+
+      const changed =
+        role !== target.role ||
+        isActive !== target.isActive ||
+        fullName !== target.fullName ||
+        email !== target.email ||
+        phone !== target.phone ||
+        Boolean(hashedPassword);
+      if (!changed) {
         return target;
       }
+
+      const revokeSession =
+        role !== target.role ||
+        isActive !== target.isActive ||
+        email !== target.email ||
+        Boolean(hashedPassword);
+
       return tx.user.update({
         where: { id },
-        data: { role, isActive, tokenVersion: { increment: 1 } },
+        data: {
+          fullName,
+          email,
+          phone,
+          role,
+          isActive,
+          ...(hashedPassword ? { password: hashedPassword } : {}),
+          ...(revokeSession ? { tokenVersion: { increment: 1 } } : {}),
+        },
         select: publicUser,
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
   }
 
-  categories() {
-    return this.prisma.category.findMany({ orderBy: [{ name: 'asc' }, { id: 'asc' }] });
+  async deleteUser(id: string, actorId: string) {
+    if (id === actorId) {
+      throw new BadRequestException('Không thể xóa tài khoản đang đăng nhập.');
+    }
+    return this.write(() => this.prisma.$transaction(async (tx) => {
+      const target = await tx.user.findUnique({ where: { id }, select: { id: true, email: true, role: true } });
+      if (!target) {
+        throw new NotFoundException('Không tìm thấy người dùng.');
+      }
+      if (target.role === Role.ADMIN) {
+        throw new BadRequestException('Không thể xóa tài khoản quản trị viên.');
+      }
+      const [orderCount, warrantyRequestCount] = await Promise.all([
+        tx.order.count({ where: { userId: id } }),
+        tx.warrantyRequest.count({ where: { userId: id } }),
+      ]);
+      if (orderCount > 0 || warrantyRequestCount > 0) {
+        throw new ConflictException(
+          'Tài khoản đã phát sinh đơn hàng hoặc yêu cầu bảo hành nên không thể xóa. Hãy tắt Cho phép đăng nhập để khóa tài khoản.',
+        );
+      }
+      await tx.user.delete({ where: { id } });
+      return target.email ? { deleted: true, id, label: target.email } : { deleted: true, id };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
   }
 
-  createCategory(data: CategoryCreate) {
-    return this.write(() => this.prisma.category.create({ data }));
+  categories() {
+    return this.prisma.category.findMany({
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      include: { _count: { select: { products: true, children: true } } },
+    });
+  }
+
+  async createCategory(data: CategoryCreate) {
+    const category = await this.write(() => this.prisma.category.create({ data }));
+    await this.clearCatalogCache();
+    return category;
   }
 
   async updateCategory(id: string, data: CategoryUpdate) {
@@ -436,6 +701,86 @@ export class OperationsService {
     return category;
   }
 
+  async deleteCategory(id: string) {
+    const label = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const category = await tx.category.findUnique({
+        where: { id },
+        include: { _count: { select: { products: true, children: true } } },
+      });
+      if (!category) {
+        throw new NotFoundException('Không tìm thấy danh mục.');
+      }
+      if (category._count.products > 0 || category._count.children > 0) {
+        throw new ConflictException(
+          'Danh mục vẫn còn sản phẩm hoặc danh mục con nên không thể xóa. Hãy di chuyển dữ liệu trước khi xóa.',
+        );
+      }
+      await tx.category.delete({ where: { id } });
+      return category.name;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+    await this.clearCatalogCache();
+    return label ? { deleted: true, id, label } : { deleted: true, id };
+  }
+
+  brands() {
+    return this.prisma.brand.findMany({
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      include: { _count: { select: { products: true } } },
+    });
+  }
+
+  async createBrand(data: BrandCreate) {
+    const brand = await this.write(() => this.prisma.brand.create({ data }));
+    await this.clearCatalogCache();
+    return brand;
+  }
+
+  async updateBrand(id: string, data: BrandUpdate) {
+    const { previousLogo, brand } = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const current = await tx.brand.findUnique({ where: { id }, select: { logoUrl: true } });
+      if (!current) throw new NotFoundException('Không tìm thấy thương hiệu.');
+      const updated = await tx.brand.update({
+        where: { id },
+        data: {
+          name: data.name ?? undefined,
+          slug: data.slug ?? undefined,
+          origin: data.origin === undefined ? undefined : data.origin,
+          logoUrl: data.logoUrl === undefined ? undefined : data.logoUrl,
+        },
+      });
+      return { previousLogo: current.logoUrl, brand: updated };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+    await Promise.all([
+      this.clearCatalogCache(),
+      previousLogo && previousLogo !== brand.logoUrl ? this.cleanupUnusedUploads([previousLogo]) : undefined,
+    ]);
+    return brand;
+  }
+
+  async deleteBrand(id: string) {
+    const { label, logoUrl } = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const brand = await tx.brand.findUnique({
+        where: { id },
+        include: { _count: { select: { products: true } } },
+      });
+      if (!brand) {
+        throw new NotFoundException('Không tìm thấy thương hiệu.');
+      }
+      if (brand._count.products > 0) {
+        throw new ConflictException(
+          'Thương hiệu đang gắn với sản phẩm nên không thể xóa. Hãy chuyển sản phẩm sang thương hiệu khác trước.',
+        );
+      }
+      await tx.brand.delete({ where: { id } });
+      return { label: brand.name, logoUrl: brand.logoUrl };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+    await Promise.all([
+      this.clearCatalogCache(),
+      logoUrl ? this.cleanupUnusedUploads([logoUrl]) : undefined,
+    ]);
+    return label ? { deleted: true, id, label } : { deleted: true, id };
+  }
+
   vouchers() {
     return this.prisma.voucher.findMany({ orderBy: [{ validFrom: 'desc' }, { code: 'asc' }] });
   }
@@ -448,6 +793,8 @@ export class OperationsService {
       data: {
         ...data,
         minOrderValue: data.minOrderValue ?? undefined,
+        maxDiscount: data.discountType === 'PERCENT' ? (data.maxDiscount ?? null) : null,
+        maxPerUser: data.maxPerUser ?? null,
         usageLimit: data.usageLimit ?? undefined,
         isActive: data.isActive ?? undefined,
         validFrom,
@@ -478,7 +825,8 @@ export class OperationsService {
           code: data.code ?? undefined,
           title: data.title ?? undefined,
           minOrderValue: data.minOrderValue ?? undefined,
-          maxDiscount: data.maxDiscount,
+          maxDiscount: discountType === 'PERCENT' ? (data.maxDiscount === undefined ? voucher.maxDiscount : data.maxDiscount) : null,
+          maxPerUser: data.maxPerUser === undefined ? undefined : data.maxPerUser,
           isActive: data.isActive ?? undefined,
           validFrom,
           validTo,
@@ -490,10 +838,30 @@ export class OperationsService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
   }
 
+  deleteVoucher(id: string) {
+    return this.write(() => this.prisma.$transaction(async (tx) => {
+      const voucher = await tx.voucher.findUnique({ where: { id } });
+      if (!voucher) {
+        throw new NotFoundException('Không tìm thấy mã giảm giá.');
+      }
+      const orderCount = await tx.order.count({ where: { voucherCode: voucher.code } });
+      if (voucher.usedCount > 0 || orderCount > 0) {
+        throw new ConflictException(
+          'Mã giảm giá đã phát sinh trong đơn hàng nên không thể xóa. Hãy tắt kích hoạt chương trình.',
+        );
+      }
+      await tx.voucher.delete({ where: { id } });
+      return voucher.code ? { deleted: true, id, label: voucher.code } : { deleted: true, id };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+  }
+
   async flashSales() {
     return this.prisma.flashSale.findMany({
       orderBy: [{ startsAt: 'desc' }, { id: 'desc' }],
-      include: { product: { select: { id: true, name: true, sku: true, price: true } } },
+      include: {
+        product: { select: { id: true, name: true, sku: true, price: true } },
+        variant: { select: { id: true, name: true, sku: true, price: true } },
+      },
     });
   }
 
@@ -502,8 +870,15 @@ export class OperationsService {
       const startsAt = new Date(data.startsAt);
       const endsAt = new Date(data.endsAt);
       const isActive = data.isActive ?? true;
-      await this.checkSale(tx, data.productId, data.salePrice, startsAt, endsAt, isActive);
-      return tx.flashSale.create({ data: { ...data, startsAt, endsAt, isActive } });
+      const variantId = data.variantId ?? null;
+      await this.checkSale(tx, data.productId, data.salePrice, startsAt, endsAt, isActive, undefined, variantId);
+      return tx.flashSale.create({
+        data: { ...data, variantId, startsAt, endsAt, isActive },
+        include: {
+          product: { select: { id: true, name: true, sku: true, price: true } },
+          variant: { select: { id: true, name: true, sku: true, price: true } },
+        },
+      });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
     await this.clearCatalogCache();
     return result;
@@ -518,23 +893,172 @@ export class OperationsService {
       const startsAt = data.startsAt ? new Date(data.startsAt) : sale.startsAt;
       const endsAt = data.endsAt ? new Date(data.endsAt) : sale.endsAt;
       const productId = data.productId ?? sale.productId;
+      const variantId = data.variantId === undefined ? sale.variantId : (data.variantId ?? null);
       const salePrice = data.salePrice ?? sale.salePrice;
       const isActive = data.isActive ?? sale.isActive;
       const quantityLimit = data.quantityLimit === undefined ? sale.quantityLimit : data.quantityLimit;
       if (quantityLimit !== null && quantityLimit < sale.soldCount) {
         throw new BadRequestException('Hạn mức không thể thấp hơn số lượng đã bán.');
       }
-      if (sale.soldCount > 0 && productId !== sale.productId) {
-        throw new BadRequestException('Chương trình đã phát sinh đơn hàng. Hãy tạo chương trình cho sản phẩm mới.');
+      if (sale.soldCount > 0 && (productId !== sale.productId || variantId !== sale.variantId)) {
+        throw new BadRequestException('Chương trình đã phát sinh đơn hàng. Hãy tạo chương trình mới cho sản phẩm/biến thể khác.');
       }
-      await this.checkSale(tx, productId, salePrice, startsAt, endsAt, isActive, id);
+      await this.checkSale(tx, productId, salePrice, startsAt, endsAt, isActive, id, variantId);
       return tx.flashSale.update({
         where: { id },
-        data: { productId, salePrice, startsAt, endsAt, isActive, quantityLimit },
+        data: { productId, variantId, salePrice, startsAt, endsAt, isActive, quantityLimit },
+        include: {
+          product: { select: { id: true, name: true, sku: true, price: true } },
+          variant: { select: { id: true, name: true, sku: true, price: true } },
+        },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
     await this.clearCatalogCache();
     return result;
+  }
+
+  async deleteFlashSale(id: string) {
+    const label = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const sale = await tx.flashSale.findUnique({
+        where: { id },
+        include: {
+          product: { select: { name: true, sku: true } },
+          variant: { select: { name: true } },
+        },
+      });
+      if (!sale) {
+        throw new NotFoundException('Không tìm thấy chương trình Flash sale.');
+      }
+      const orderItemCount = await tx.orderItem.count({ where: { flashSaleId: id } });
+      if (sale.soldCount > 0 || orderItemCount > 0) {
+        throw new ConflictException(
+          'Flash sale đã phát sinh đơn hàng nên không thể xóa. Hãy tắt kích hoạt chương trình.',
+        );
+      }
+      await tx.flashSale.delete({ where: { id } });
+      return sale.product?.name
+        ? `${sale.product.name}${sale.variant?.name ? ` · ${sale.variant.name}` : ''}`
+        : undefined;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+    await this.clearCatalogCache();
+    return label ? { deleted: true, id, label } : { deleted: true, id };
+  }
+
+  addons() {
+    return this.prisma.serviceAddon.findMany({ orderBy: [{ price: 'asc' }, { code: 'asc' }] });
+  }
+
+  createAddon(data: ServiceAddonCreate) {
+    return this.write(() => this.prisma.serviceAddon.create({
+      data: {
+        name: data.name,
+        code: data.code,
+        price: data.price,
+        description: data.description ?? undefined,
+        isActive: data.isActive ?? true,
+      },
+    }));
+  }
+
+  updateAddon(id: string, data: ServiceAddonUpdate) {
+    return this.write(() => this.prisma.serviceAddon.update({
+      where: { id },
+      data: {
+        name: data.name ?? undefined,
+        code: data.code ?? undefined,
+        price: data.price ?? undefined,
+        description: data.description === undefined ? undefined : data.description,
+        isActive: data.isActive ?? undefined,
+      },
+    }));
+  }
+
+  deleteAddon(id: string) {
+    return this.write(() => this.prisma.$transaction(async (tx) => {
+      const addon = await tx.serviceAddon.findUnique({ where: { id } });
+      if (!addon) {
+        throw new NotFoundException('Không tìm thấy dịch vụ đi kèm.');
+      }
+      const usedInOrder = await tx.$queryRaw<{ found: number }[]>`
+        SELECT 1 AS found FROM orders
+        WHERE "selectedAddons"::jsonb @> jsonb_build_array(jsonb_build_object('code', ${addon.code}))
+        LIMIT 1
+      `;
+      if (usedInOrder.length > 0) {
+        throw new ConflictException(
+          'Dịch vụ đi kèm đã phát sinh trong đơn hàng nên không thể xóa. Hãy tắt kích hoạt dịch vụ.',
+        );
+      }
+      await tx.serviceAddon.delete({ where: { id } });
+      return addon.code ? { deleted: true, id, label: `${addon.name} (${addon.code})` } : { deleted: true, id };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+  }
+
+  async deleteReview(id: string) {
+    const { slug, label } = await this.write(() => this.prisma.$transaction(async (tx) => {
+      const review = await tx.productReview.findUnique({
+        where: { id },
+        select: { id: true, authorName: true, product: { select: { name: true, slug: true } } },
+      });
+      if (!review) {
+        throw new NotFoundException('Không tìm thấy đánh giá.');
+      }
+      await tx.productReview.delete({ where: { id } });
+      const reviewLabel = review.authorName && review.product?.name
+        ? `của ${review.authorName} về ${review.product.name}`
+        : undefined;
+      return { slug: review.product.slug, label: reviewLabel };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+    await this.clearCatalogCache(slug);
+    return label ? { deleted: true, id, label } : { deleted: true, id };
+  }
+
+  async logAudit(
+    actor: { id: string; email: string },
+    entry: { action: string; resource: string; resourceId?: string; summary: string; metadata?: Record<string, unknown>; ip?: string },
+  ) {
+    try {
+      await this.prisma.adminAuditLog.create({
+        data: {
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: entry.action,
+          resource: entry.resource,
+          resourceId: entry.resourceId ?? null,
+          summary: entry.summary.slice(0, 300),
+          metadata: (entry.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
+          ip: entry.ip?.slice(0, 64) ?? null,
+        },
+      });
+    } catch {
+      // Never block an already-committed operation if audit persistence temporarily fails.
+    }
+  }
+
+  async auditLogs(query: AuditLogsQuery) {
+    const pagination = this.pagination(query);
+    const contains = this.contains(query.search);
+    const where: Prisma.AdminAuditLogWhereInput = {
+      resource: query.resource || undefined,
+      OR: contains
+        ? [
+            { actorEmail: contains },
+            { summary: contains },
+            { action: contains },
+            { resourceId: contains },
+          ]
+        : undefined,
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.adminAuditLog.findMany({
+        where,
+        skip: pagination.skip,
+        take: pagination.limit,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.prisma.adminAuditLog.count({ where }),
+    ]);
+    return { items, total, page: pagination.page, limit: pagination.limit };
   }
 
   private pagination(query: ListQuery) {
@@ -566,6 +1090,24 @@ export class OperationsService {
     }
   }
 
+  private async cleanupUnusedUploads(urls: (string | null | undefined)[]) {
+    const localUrls = Array.from(new Set(urls.filter((url): url is string => Boolean(extractLocalUploadFilename(url)))));
+    if (!localUrls.length || !this.prisma?.product?.findFirst || !this.prisma?.brand?.findFirst) return;
+    const orphanUrls: string[] = [];
+    for (const url of localUrls) {
+      try {
+        const [usedByProduct, usedByBrand] = await Promise.all([
+          this.prisma.product.findFirst({ where: { images: { has: url } }, select: { id: true } }),
+          this.prisma.brand.findFirst({ where: { logoUrl: url }, select: { id: true } }),
+        ]);
+        if (!usedByProduct && !usedByBrand) orphanUrls.push(url);
+      } catch {
+        // Ignore lookup error and leave file untouched
+      }
+    }
+    if (orphanUrls.length) await removeLocalUploadFiles(orphanUrls);
+  }
+
   private async checkSale(
     tx: Prisma.TransactionClient,
     productId: string,
@@ -574,18 +1116,27 @@ export class OperationsService {
     endsAt: Date,
     isActive: boolean,
     excludeId?: string,
+    variantId?: string | null,
   ) {
     if (!(startsAt < endsAt)) {
       throw new BadRequestException('Thời gian kết thúc phải sau thời gian bắt đầu.');
     }
     const product = await tx.product.findUnique({
       where: { id: productId },
-      select: { price: true, variants: { select: { price: true } } },
+      select: { price: true, variants: { select: { id: true, price: true } } },
     });
     if (!product) {
       throw new NotFoundException('Không tìm thấy sản phẩm Flash sale.');
     }
-    if (isActive && salePrice >= Math.min(product.price, ...product.variants.map((item) => item.price))) {
+    if (variantId) {
+      const targetVariant = product.variants.find((item) => item.id === variantId);
+      if (!targetVariant) {
+        throw new BadRequestException('Biến thể không thuộc sản phẩm đã chọn.');
+      }
+      if (isActive && salePrice >= targetVariant.price) {
+        throw new BadRequestException('Giá Flash sale phải thấp hơn giá bán của biến thể đã chọn.');
+      }
+    } else if (isActive && salePrice >= Math.min(product.price, ...product.variants.map((item) => item.price))) {
       throw new BadRequestException('Giá Flash sale phải thấp hơn giá bán của sản phẩm và các biến thể.');
     }
     if (!isActive) return;
@@ -593,6 +1144,7 @@ export class OperationsService {
       where: {
         id: excludeId ? { not: excludeId } : undefined,
         productId,
+        ...(variantId ? { OR: [{ variantId: null }, { variantId }] } : {}),
         isActive: true,
         startsAt: { lt: endsAt },
         endsAt: { gt: startsAt },
@@ -600,7 +1152,7 @@ export class OperationsService {
       select: { id: true },
     });
     if (overlap) {
-      throw new ConflictException('Sản phẩm đã có Flash sale trùng thời gian.');
+      throw new ConflictException('Sản phẩm hoặc biến thể đã có Flash sale trùng thời gian.');
     }
   }
 

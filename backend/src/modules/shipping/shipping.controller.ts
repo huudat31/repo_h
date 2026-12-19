@@ -1,8 +1,10 @@
 import { Controller, Post, Body, UseGuards, BadRequestException } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
 import { StaffGuard } from '../auth/auth.guards';
 import { ShippingService } from './shipping.service';
 import { ShippingCarrier } from '@prisma/client';
 
+@ApiTags('shipping')
 @Controller('shipping')
 export class ShippingController {
   constructor(private shippingService: ShippingService) {}

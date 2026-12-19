@@ -7,7 +7,7 @@ import { buttonClass, fieldClass } from '@/components/AddressFields';
 import Breadcrumb from '@/components/ui/Breadcrumb';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { ApiError, fetchApi } from '@/lib/api';
-import { formatDate } from '@/lib/formatters';
+import { formatDateOnly } from '@/lib/formatters';
 
 type Warranty = {
   id: string;
@@ -113,7 +113,7 @@ export default function WarrantyLookupPage() {
                 Mã serial: <strong className="font-mono text-store-ink">{item.serialNumber}</strong>
               </p>
               <p className="text-store-ink">
-                Hạn bảo hành đến <strong>{formatDate(item.endDate)}</strong>
+                Hạn bảo hành đến <strong>{formatDateOnly(item.endDate)}</strong>
                 {item.daysRemaining > 0 && (
                   <span className="text-store-muted"> · Còn {item.daysRemaining} ngày</span>
                 )}

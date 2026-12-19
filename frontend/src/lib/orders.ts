@@ -2,8 +2,11 @@ export type AddressFields = {
   recipientName: string;
   phone: string;
   provinceName: string;
+  provinceId?: number;
   districtName: string;
+  districtId?: number;
   wardName: string;
+  wardCode?: string;
   detailAddress: string;
   isDefault: boolean;
 };
@@ -22,11 +25,14 @@ export type BuyerOrderItem = {
 export type BuyerOrder = {
   id: string;
   orderCode: string;
+  userId?: string | null;
   createdAt: string;
   updatedAt: string;
   status: string;
   paymentProvider: string;
   paymentStatus: string;
+  shippingCarrier?: string | null;
+  shippingTrackingCode?: string | null;
   totalAmount: number;
   finalAmount: number;
   shippingFee: number;
@@ -36,6 +42,30 @@ export type BuyerOrder = {
   statusEvents?: { id?: string; status?: string; toStatus?: string; createdAt: string; note?: string }[];
   returnRequest?: { status: string; reason: string; decisionNote?: string } | null;
 };
+
+export function canCustomerCancelOrder(
+  order: Pick<BuyerOrder, 'status' | 'paymentProvider' | 'paymentStatus' | 'shippingTrackingCode'>,
+): boolean {
+  if (order.status === 'CANCELLED' || order.status === 'COMPLETED' || order.status === 'RETURNED') return false;
+  if (order.paymentStatus === 'SUCCESS') return false;
+  if (order.shippingTrackingCode) return false;
+  if (order.status === 'PENDING') return true;
+  if (order.status === 'CONFIRMED' && order.paymentProvider === 'COD') return true;
+  return false;
+}
+
+export function cancelBlockedHint(
+  order: Pick<BuyerOrder, 'status' | 'paymentProvider' | 'paymentStatus' | 'shippingTrackingCode'>,
+): string | null {
+  if (order.status === 'CANCELLED' || order.status === 'COMPLETED' || order.status === 'RETURNED') return null;
+  if (order.paymentStatus === 'SUCCESS') {
+    return 'Đơn đã thanh toán — vui lòng liên hệ CSKH nếu cần hỗ trợ hủy và hoàn tiền.';
+  }
+  if (order.shippingTrackingCode || order.status === 'PROCESSING' || order.status === 'SHIPPING') {
+    return 'Đơn đang đóng gói hoặc đã bàn giao vận chuyển nên không thể tự hủy.';
+  }
+  return null;
+}
 
 export const ORDER_STATUS: Record<string, string> = {
   PENDING: 'Chờ tiếp nhận',

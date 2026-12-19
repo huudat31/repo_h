@@ -140,15 +140,195 @@ export class WarrantyService {
     }
   }
 
-  async respond(id: string, body: { status?: string; response?: string }) {
+  async respond(id: string, body: { status?: string; response?: string }, actor?: { id: string; email?: string; ip?: string }) {
     const response = typeof body.response === 'string' ? body.response.trim() : '';
     const status = body.status;
     if ((!response || response.length > 2000) ||
         (status !== WarrantyRequestStatus.IN_PROGRESS && status !== WarrantyRequestStatus.RESOLVED)) {
       throw new BadRequestException('Chọn trạng thái và nhập phản hồi từ 1 đến 2.000 ký tự');
     }
-    const updated = await this.prisma.warrantyRequest.updateMany({ where: { id }, data: { status, response } });
-    if (!updated.count) throw new NotFoundException('Không tìm thấy yêu cầu bảo hành');
+    const existing = await this.prisma.warrantyRequest.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        orderItem: { select: { productName: true, order: { select: { orderCode: true } } } },
+      },
+    });
+    if (!existing) throw new NotFoundException('Không tìm thấy yêu cầu bảo hành');
+    await this.prisma.warrantyRequest.update({ where: { id }, data: { status, response } });
+    if (actor) {
+      const orderCode = existing.orderItem?.order?.orderCode ?? id;
+      const productName = existing.orderItem?.productName ?? '';
+      await this.prisma.adminAuditLog.create({
+        data: {
+          actorId: actor.id,
+          actorEmail: actor.email ?? actor.id,
+          action: 'RESPOND',
+          resource: 'warranty',
+          resourceId: id,
+          summary: `Phản hồi bảo hành đơn ${orderCode}${productName ? ` (${productName})` : ''} → ${status}`.slice(0, 300),
+          metadata: { orderCode, productName, status } as Prisma.InputJsonValue,
+          ip: actor.ip?.slice(0, 64) ?? null,
+        },
+      }).catch(() => undefined);
+    }
     return { saved: true };
+  }
+
+  async listRecords(search?: string) {
+    const clean = typeof search === 'string' ? search.trim().slice(0, 100) : '';
+    return this.prisma.warrantyRecord.findMany({
+      where: clean
+        ? {
+            OR: [
+              { serialNumber: { contains: clean, mode: 'insensitive' } },
+              { customerPhone: { contains: clean } },
+              { customerName: { contains: clean, mode: 'insensitive' } },
+              { product: { name: { contains: clean, mode: 'insensitive' } } },
+            ],
+          }
+        : undefined,
+      include: { product: { select: { id: true, name: true, sku: true, warrantyMonths: true } } },
+      orderBy: [{ startDate: 'desc' }, { id: 'desc' }],
+      take: 100,
+    });
+  }
+
+  async createRecord(
+    body: {
+      serialNumber?: string;
+      productId?: string;
+      customerName?: string;
+      customerPhone?: string;
+      orderId?: string | null;
+      startDate?: string;
+      endDate?: string;
+      warrantyMonths?: number;
+      status?: string;
+    },
+    actor?: { id: string; email?: string; ip?: string },
+  ) {
+    const serialNumber = typeof body.serialNumber === 'string' ? body.serialNumber.trim().toUpperCase() : '';
+    const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
+    const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+    const status = body.status && ['ACTIVE', 'REPAIRING', 'EXPIRED'].includes(body.status) ? body.status : 'ACTIVE';
+    if (!serialNumber || serialNumber.length < 4 || serialNumber.length > 64) {
+      throw new BadRequestException('Mã serial phải từ 4 đến 64 ký tự');
+    }
+    if (!isUUID(body.productId)) {
+      throw new BadRequestException('Chọn sản phẩm hợp lệ cho phiếu bảo hành');
+    }
+    if (customerName.length < 2 || customerPhone.length < 8) {
+      throw new BadRequestException('Nhập tên và số điện thoại khách hàng hợp lệ');
+    }
+    const product = await this.prisma.product.findUnique({
+      where: { id: body.productId },
+      select: { id: true, name: true, warrantyMonths: true },
+    });
+    if (!product) throw new NotFoundException('Không tìm thấy sản phẩm');
+
+    const startDate = body.startDate ? new Date(body.startDate) : new Date();
+    if (Number.isNaN(startDate.getTime())) throw new BadRequestException('Ngày bắt đầu không hợp lệ');
+    const months = Number.isInteger(body.warrantyMonths) && body.warrantyMonths! > 0
+      ? body.warrantyMonths!
+      : Math.max(1, product.warrantyMonths || 12);
+    const endDate = body.endDate ? new Date(body.endDate) : warrantyEndDate(startDate, months);
+    if (Number.isNaN(endDate.getTime()) || endDate <= startDate) {
+      throw new BadRequestException('Ngày hết hạn bảo hành phải sau ngày bắt đầu');
+    }
+
+    try {
+      const created = await this.prisma.warrantyRecord.create({
+        data: {
+          serialNumber,
+          productId: product.id,
+          orderId: body.orderId && isUUID(body.orderId) ? body.orderId : null,
+          customerName,
+          customerPhone,
+          startDate,
+          endDate,
+          status,
+        },
+        include: { product: { select: { id: true, name: true, sku: true, warrantyMonths: true } } },
+      });
+      if (actor) {
+        await this.prisma.adminAuditLog.create({
+          data: {
+            actorId: actor.id,
+            actorEmail: actor.email ?? actor.id,
+            action: 'CREATE',
+            resource: 'warranty',
+            resourceId: created.id,
+            summary: `Cấp phiếu bảo hành ${created.serialNumber} cho ${product.name} (${customerName})`.slice(0, 300),
+            ip: actor.ip?.slice(0, 64) ?? null,
+          },
+        }).catch(() => undefined);
+      }
+      return created;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('Mã serial bảo hành này đã tồn tại');
+      }
+      throw error;
+    }
+  }
+
+  async updateRecord(
+    id: string,
+    body: {
+      serialNumber?: string;
+      customerName?: string;
+      customerPhone?: string;
+      endDate?: string;
+      status?: string;
+    },
+    actor?: { id: string; email?: string; ip?: string },
+  ) {
+    const existing = await this.prisma.warrantyRecord.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Không tìm thấy phiếu bảo hành');
+
+    const serialNumber = typeof body.serialNumber === 'string' && body.serialNumber.trim()
+      ? body.serialNumber.trim().toUpperCase()
+      : existing.serialNumber;
+    const customerName = typeof body.customerName === 'string' && body.customerName.trim()
+      ? body.customerName.trim()
+      : existing.customerName;
+    const customerPhone = typeof body.customerPhone === 'string' && body.customerPhone.trim()
+      ? body.customerPhone.trim()
+      : existing.customerPhone;
+    const status = body.status && ['ACTIVE', 'REPAIRING', 'EXPIRED'].includes(body.status)
+      ? body.status
+      : existing.status;
+    const endDate = body.endDate ? new Date(body.endDate) : existing.endDate;
+    if (Number.isNaN(endDate.getTime()) || endDate <= existing.startDate) {
+      throw new BadRequestException('Ngày hết hạn bảo hành phải sau ngày bắt đầu');
+    }
+
+    try {
+      const updated = await this.prisma.warrantyRecord.update({
+        where: { id },
+        data: { serialNumber, customerName, customerPhone, endDate, status },
+        include: { product: { select: { id: true, name: true, sku: true, warrantyMonths: true } } },
+      });
+      if (actor) {
+        await this.prisma.adminAuditLog.create({
+          data: {
+            actorId: actor.id,
+            actorEmail: actor.email ?? actor.id,
+            action: 'UPDATE',
+            resource: 'warranty',
+            resourceId: id,
+            summary: `Cập nhật phiếu bảo hành ${updated.serialNumber} → ${updated.status}`.slice(0, 300),
+            ip: actor.ip?.slice(0, 64) ?? null,
+          },
+        }).catch(() => undefined);
+      }
+      return updated;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('Mã serial bảo hành này đã tồn tại');
+      }
+      throw error;
+    }
   }
 }

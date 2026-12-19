@@ -804,7 +804,7 @@ const COMPACT_ITEMS: CompactItem[] = [
     stock: 52,
     warranty: 24,
     watts: 1850,
-    imgs: [IMG.kettle, IMG.thermos],
+    imgs: [IMG.thermos, IMG.kettle],
     short: 'Tùy chỉnh 5 mức nhiệt 45°C – 60°C – 80°C – 90°C – 100°C phù hợp pha sữa bé, trà xanh và cà phê.',
     desc: 'Ruột ấm inox 304 đúc liền không mối hàn an toàn sức khỏe, vỏ 2 lớp cách nhiệt chống bỏng và bộ điều nhiệt Strix Anh Quốc bền bỉ.',
     sp: {
@@ -869,7 +869,7 @@ const COMPACT_ITEMS: CompactItem[] = [
     stock: 27,
     warranty: 12,
     watts: 700,
-    imgs: [IMG.kettle, IMG.rice],
+    imgs: [IMG.thermos, IMG.rice],
     short: '4 mức giữ nhiệt 70°C – 80°C – 90°C – 98°C, lòng bình phủ than Binchotan khử mùi clo.',
     desc: 'Phục vụ nước nóng sẵn sàng cả ngày cho gia đình có trẻ nhỏ hoặc người lớn tuổi, có khóa rót nước an toàn và hẹn giờ tiết kiệm điện.',
     sp: {

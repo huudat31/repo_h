@@ -14,7 +14,7 @@ export default async function ShowroomPage() {
   const { products, unavailable } = await loadShowroomCatalog();
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 sm:py-10">
       <div className="space-y-2">
         <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: 'Showroom 3D' }]} />
         <h1 className="text-2xl font-bold tracking-tight text-store-ink sm:text-3xl">Showroom 3D</h1>

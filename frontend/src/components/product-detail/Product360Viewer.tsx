@@ -78,7 +78,7 @@ export default function Product360Viewer({ images, media360Urls = [], videoUrl, 
       {mode === '3d' && modelUrl ? (
         <Product3DCanvasViewer modelUrl={modelUrl} productName={productName} image={images[0]} />
       ) : (
-        <div className="relative grid aspect-[5/4] w-full place-items-center overflow-hidden rounded-2xl border border-store-border bg-store-subtle">
+        <div className="relative grid aspect-[5/4] w-full place-items-center overflow-hidden rounded-2xl border border-store-border/90 bg-[#f3f4f1]">
           {mode === 'video' && embed ? (
             <iframe src={embed} title={`Video về ${productName}`} allowFullScreen className="absolute inset-0 h-full w-full" />
           ) : image && failedImage !== image ? (
@@ -95,7 +95,7 @@ export default function Product360Viewer({ images, media360Urls = [], videoUrl, 
                   start.current = null;
                 }
               }}
-              className="absolute inset-0 h-full w-full object-contain p-5 mix-blend-multiply sm:p-7"
+              className="absolute inset-0 h-full w-full object-cover"
             />
           ) : (
             <p className="flex items-center gap-2 text-sm text-store-muted">
@@ -124,11 +124,11 @@ export default function Product360Viewer({ images, media360Urls = [], videoUrl, 
               aria-label={`Ảnh ${index + 1}`}
               aria-pressed={imageIndex === index}
               onClick={() => setImageIndex(index)}
-              className={`h-16 w-16 shrink-0 overflow-hidden rounded-lg border bg-store-subtle p-1 transition-colors ${
+              className={`h-16 w-16 shrink-0 overflow-hidden rounded-xl border bg-[#f3f4f1] transition-all ${
                 imageIndex === index ? 'border-store-primary ring-2 ring-store-primary/20' : 'border-store-border hover:border-store-primary/40'
               }`}
             >
-              <img src={item} alt="" className="h-full w-full object-contain mix-blend-multiply" loading="lazy" />
+              <img src={item} alt="" className="h-full w-full object-cover" loading="lazy" />
             </button>
           ))}
         </div>

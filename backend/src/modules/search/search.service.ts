@@ -42,14 +42,25 @@ export class SearchService implements OnModuleInit, OnModuleDestroy {
         await this.esClient.indices.create({
           index: this.INDEX_NAME,
           body: {
+            settings: {
+              analysis: {
+                analyzer: {
+                  vi_folding: {
+                    type: 'custom',
+                    tokenizer: 'standard',
+                    filter: ['lowercase', 'asciifolding'],
+                  },
+                },
+              },
+            },
             mappings: {
               properties: {
                 id: { type: 'keyword' },
-                name: { type: 'text', analyzer: 'standard' },
+                name: { type: 'text', analyzer: 'vi_folding' },
                 slug: { type: 'keyword' },
-                categoryName: { type: 'keyword' },
+                categoryName: { type: 'text', analyzer: 'vi_folding' },
                 price: { type: 'double' },
-                description: { type: 'text' },
+                description: { type: 'text', analyzer: 'vi_folding' },
                 specs: { type: 'object', dynamic: true },
               },
             },
@@ -121,6 +132,7 @@ export class SearchService implements OnModuleInit, OnModuleDestroy {
 
       const response = await this.esClient.search({
         index: this.INDEX_NAME,
+        size: 100,
         query: {
           bool: {
             must: must.length > 0 ? must : [{ match_all: {} }],

@@ -143,4 +143,32 @@ export class MailService {
       html,
     });
   }
+
+  async sendPasswordResetEmail(email: string, fullName: string, resetUrl: string) {
+    const safeName = escapeHtml(fullName);
+    const safeUrl = escapeHtml(resetUrl);
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 560px; margin: auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 10px;">
+        <h2 style="color: #0f172a; margin-top: 0;">Đặt lại mật khẩu TechStore</h2>
+        <p>Xin chào <strong>${safeName}</strong>,</p>
+        <p>Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn. Nhấn vào nút bên dưới trong vòng <strong>15 phút</strong>:</p>
+        <p style="margin: 24px 0;">
+          <a href="${safeUrl}" style="display: inline-block; background: #4f46e5; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
+            Đặt lại mật khẩu
+          </a>
+        </p>
+        <p style="font-size: 13px; color: #64748b;">Nếu bạn không yêu cầu thao tác này, hãy bỏ qua email — mật khẩu của bạn vẫn an toàn.</p>
+      </div>
+    `;
+    const sent = await this.sendMail({
+      to: email,
+      subject: '[TechStore] Yêu cầu đặt lại mật khẩu',
+      html,
+      text: `Đặt lại mật khẩu TechStore (hiệu lực 15 phút): ${resetUrl}`,
+    });
+    if (!sent && process.env.NODE_ENV !== 'production') {
+      this.logger.log(`[DEV Password Reset] ${email} -> ${resetUrl}`);
+    }
+    return sent;
+  }
 }
