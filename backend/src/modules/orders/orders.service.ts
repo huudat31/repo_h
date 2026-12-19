@@ -81,7 +81,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    if (process.env.NODE_ENV === 'test' || process.env.DISABLE_ORDER_EXPIRY_SWEEPER === '1') return;
+    if (process.env.NODE_ENV === 'test' || process.env.DISABLE_ORDER_EXPIRY_SWEEPER === '1' || process.env.VERCEL === '1') return;
     const intervalMs = Math.max(15_000, Number(process.env.ORDER_EXPIRY_SWEEP_MS) || DEFAULT_SWEEP_INTERVAL_MS);
     this.expiryTimer = setInterval(() => {
       if (this.sweeping) return;
